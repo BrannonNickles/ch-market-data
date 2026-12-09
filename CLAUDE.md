@@ -10,7 +10,8 @@ Collect Chrome Hearts listings (active and sold) from resale marketplaces, match
 
 - Python. Runs on GitHub Actions (public repo, free). Secrets go in GitHub repository secrets, never in code.
 - Collecting is plain code: one collector script per platform plus a supervisor script (`run_all.py`) that runs them, merges and de-dupes the results, and alerts Discord when one breaks. No AI agents for collecting.
-- AI is only for matching messy listing titles and photos to catalog products.
+- AI (Claude via the API) is for judgment tasks only: matching listings to products, product labeling, red-flag checks, answering questions about our data, and drafting listing text. Collecting stays plain code. Use the cheapest model that does the job well (Haiku by default).
+- When sending listing data to Claude, send only what the task needs. For red-flag checks, send public seller stats (feedback count, account age, listing count), never seller names or IDs.
 - Every collector saves listings in the shared data format from the README.
 - Build in the README's phase order. Grailed first. Don't jump ahead unless asked.
 

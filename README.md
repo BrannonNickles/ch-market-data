@@ -163,7 +163,12 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [ ] **Listing writer.** Give Claude our photos and details; it drafts titles, descriptions and tags tuned for Grailed, eBay and Depop search.
 - [ ] **Offer outcome tracking.** Log each offer we send and whether it was accepted, so the suggested offer learns what actually works.
 - [ ] **Size-aware pricing.** Rings and clothing sell differently by size. Price by product plus size once there is enough data.
-- [ ] **Move to a real database.** When CSVs get slow or big, switch to SQLite or a hosted Postgres. The collectors and bots keep working; only storage changes.
+- [ ] **Move to a real database.** When CSVs get slow or big, switch to SQLite or a hosted Postgres. The collectors and bots keep working; only storage changes. Required before multi-brand support adds any high-volume brand.
+- [ ] **Multi-brand support.** Make the brand a setting so other brands (for example Balenciaga) can be added later without rewriting anything:
+  1. **Designer filter per brand.** Brands are listed in `config.py`, each with its own Grailed designer ID (Chrome Hearts is `405` today, hard-coded as `GRAILED_DESIGNER_ID`) and its own categories.
+  2. **A `brand` column in the data.** Added to `listings.csv`, `price_changes.csv` and `run_log.csv`; existing rows get `chrome_hearts`.
+  3. **Per-brand watchlists.** For example `watchlists/chrome_hearts.csv` and `watchlists/balenciaga.csv`, each with its own typical prices and keywords, read by the deal hunter.
+  4. **Move to a database first.** Chrome Hearts alone adds ~1,000 listings a day across our categories. A high-volume brand could multiply that, which would push the CSVs and the daily request budget well past what the current setup handles.
 - [ ] **Collector status line.** The muted status channel is already live; later it can add a weekly line on requests used, file sizes and check backlog.
 
 Every bot reads our data and posts only what we need, never raw collected data.

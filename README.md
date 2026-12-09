@@ -4,7 +4,7 @@ A personal resale price index for Chrome Hearts. It collects listings, both for 
 
 Think of it as an auction house flipper tool, but for Chrome Hearts.
 
-> **Status:** Phase 1 (Grailed collector) is built. The rest is the plan, and this README gets updated as each part ships.
+> **Status:** Phase 1 (Grailed collector) and the watchlist are built. The hourly deal hunter is approved and next. The rest is the plan (see [Roadmap](#roadmap)), and this README gets updated as each part ships.
 
 ---
 
@@ -43,7 +43,7 @@ Think of it as an auction house flipper tool, but for Chrome Hearts.
 
 **Collecting is plain code, not AI.** Each collector does the same job the same way every run, which is what a dataset that builds up over months needs. It's also free.
 
-**AI is used for matching only**, the one step that needs judgment: reading a messy listing title (and photo) and deciding which product it is.
+**AI (Claude via the API) is used for judgment tasks only**: matching listings to products, product labeling, red-flag checks, answering questions about our data, and drafting listing text. It gets the cheapest model that does the job well (Haiku by default), and only the listing data the task needs.
 
 ## Data format
 
@@ -111,14 +111,62 @@ From each listing record we keep only market fields: sold or not, prices, dates,
 
 ## Roadmap
 
-- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, hats, tops, bottoms, plus the women's versions), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted. *Start ASAP so data builds up.*
+The end goal is one loop: collect Grailed data, learn what sells, watch for underpriced listings, and track our own profit, all running on its own with Discord as the front door. **Deals come first, using Chromepedia's prices (via `watchlist.csv`). Then our own sold data takes over, around March 2027.**
+
+Each phase starts when its gate is met, not on a fixed date. The data gates decide when our own numbers are trustworthy enough to replace Chromepedia. (Updated Dec 9, 2026 from the CH Reselling Tech Roadmap.)
+
+| Phase | Rough timing | Starts when |
+|---|---|---|
+| 1. Grailed collector | done | — |
+| 2. Catch deals | Dec 2026 | the first clean daily run with tops and bottoms |
+| 3. Build the base | Jan – Feb 2027 | deal alerts are running |
+| 4. Own numbers | Feb – Mar 2027 | ~60 days of sold data |
+| 5. Scale up | Mar 2027 on | ~90 days of sold data |
+
+- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, hats, tops, bottoms, plus the women's versions), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted.
+
+**Phase 2: Catch deals.** These turn the collected data into money, so they come first.
+- [x] **Watchlist.** `watchlist.csv`: 13 high-volume pieces with typical sold prices from Chromepedia, plus notes.
+- [ ] **Hourly deal hunter.** Approved; build after the first clean daily run. A free keyword and price filter, then one Claude Haiku call per hour to confirm matches (row notes included, so gold Baby Fats are rejected and chain length is flagged). Possible deals go to `#ch-deals` with the listing, Chromepedia's typical price, the percent under, and max offers at 25% and 30% return. Estimated $0.15–$1.80 a month. Adds `keywords` to `watchlist.csv` and a near-miss log (Actions log only).
+- [ ] **Wallet chain category check.** Find out whether Grailed files wallet chains under accessories. If so, decide whether adding that category is worth the extra listings.
+- [ ] **Red-flag check on each deal.** A second Claude step looks at the title, description, photos and public seller stats (feedback count, account age, listing count; never seller names or IDs). It lists warning signs and the exact photos or questions to ask the seller. It never says an item is authentic.
+- [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords and the 80% price ratio.
+
+**Phase 3: Build the base.**
 - [ ] **Storage upkeep, by 2027-02-09.** `listings.csv` grows ~110 MB a year and GitHub refuses files over 100 MB; raw backups grow ~440 MB a year and GitHub recommends repos under 1 GB. Each run warns on Discord once `listings.csv` passes 40 MB.
   1. Move `sold` / `removed` / `relisted` rows older than 60 days into monthly files (`data/archive/listings-YYYY-MM.csv`), so `listings.csv` stays well under 100 MB.
   2. Keep the last 90 days of raw backups in the repo and move older months to GitHub Releases (one compressed file per month), so the repo stays under 1 GB.
-- [ ] **Phase 2: Catalog + matching.** About 50 products to start (rings, pendants, hats), AI matching, spot-check accuracy.
-- [ ] **Phase 3: Analysis + dashboard.** Average listed vs. sold, sell-through, days to sell, top 25 movers.
-- [ ] **Phase 4: Deal alerts.** Underpriced top movers → Discord with suggested offer.
-- [ ] **Phase 5: More platforms.** eBay (including its sold listings), then others (Japanese marketplaces later).
+- [ ] **Product labeling** (replaces the old "Catalog + matching" phase). Claude Haiku tags each sold listing with the product it is, such as Dagger Pendant. This is what makes product-level stats possible.
+- [ ] **Move the profit tracker to Google Sheets.** The tracker (our buys and sales with fees, profit, return and monthly totals) is a Claude Sheet today; a script needs to read it for the sales bot.
+- [ ] **`#ch-sales` sold reports.** When a tracker row turns Sold, post the item photo, a big SOLD headline, profit or loss in green or red, return, days held, and month-to-date totals.
+
+**Phase 4: Own numbers.** Our data replaces Chromepedia as the source of truth.
+- [ ] **Own price index** (replaces the old "Analysis" phase). Per product: median sold price over 60–90 days, sales per month, days to sell, price drops before a sale, and how far under asking things sell. Ranks the **top 25 movers**.
+- [ ] **Monthly watchlist refresh.** A monthly job scores products and opens a GitHub pull request proposing adds, removes and price updates. Rules: at least 5 sales in 90 days, and a warning flag on any price change over 20%. We approve with one click.
+- [ ] **eBay collector.** More mispriced listings, and an official API for active listings. The best next platform.
+- [ ] **Weekly digest.** One Sunday post: deals sent, sales and profit for the week, biggest price movers, and collector health.
+
+**Phase 5: Scale up.**
+- [ ] **Ask-your-data bot (`/ask`).** Ask in plain English, for example "what was the fastest-selling piece this month?" or "should I offer $500 on this link?". Claude pulls the right numbers from our data and answers with real figures. Probably a Discord bot plus the Claude API, not Managed Agents.
+- [ ] **Market dashboard.** A web page of charts: price trends per product, top movers, sell-through, deal hit rate, and our own profit by month. The piece to show in interviews.
+- [ ] **More platforms.** Each one is a new collector plugged into the same supervisor, data format and deal hunter. Check each platform's rules before building.
+
+  | Source | Why add it | Notes |
+  |---|---|---|
+  | Mercari US, Depop, Poshmark | Casual sellers, more underpricing | Check what each allows |
+  | Mercari JP, Yahoo Auctions JP | Often the lowest prices | Proxy fees, import costs and fakes cut the margin; needs a landed-cost calculator |
+  | Resale stores with public sold pages | True sold prices without a login, the way Chromepedia gets them | Find candidates from Chromepedia's "Just sold" sellers |
+- [ ] **Retail vs. resale drop analyzer.** Connect ch-monitor to the price index. When Chrome Hearts drops or restocks a piece, instantly show its resale value and whether buying at retail is worth it.
+
+**Later ideas (not scheduled).**
+- [ ] **Authenticity reference library.** Close-up photos of pieces we know are real (stamps, engravings, fonts), fed to the red-flag check as examples. It sharpens warnings but never replaces professional authentication.
+- [ ] **Listing writer.** Give Claude our photos and details; it drafts titles, descriptions and tags tuned for Grailed, eBay and Depop search.
+- [ ] **Offer outcome tracking.** Log each offer we send and whether it was accepted, so the suggested offer learns what actually works.
+- [ ] **Size-aware pricing.** Rings and clothing sell differently by size. Price by product plus size once there is enough data.
+- [ ] **Move to a real database.** When CSVs get slow or big, switch to SQLite or a hosted Postgres. The collectors and bots keep working; only storage changes.
+- [ ] **Collector status line.** The muted status channel is already live; later it can add a weekly line on requests used, file sizes and check backlog.
+
+Every bot reads our data and posts only what we need, never raw collected data.
 
 ## Offer math
 
@@ -177,5 +225,6 @@ tests/                 tests (pytest)
 
 ## Related
 
-- **ch-monitor**: posts Chrome Hearts website drops and restocks to Discord.
+- **ch-monitor**: posts Chrome Hearts website drops and restocks to Discord every 5 minutes.
+- **Profit tracker**: a sheet of our buys and sales with fees, profit, return and monthly totals (Dec 2026 to Dec 2028).
 - **Profit tracker**: spreadsheet of our own buys, sales and monthly profit.

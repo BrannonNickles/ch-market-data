@@ -13,7 +13,7 @@ ORDER OF ONE RUN, PER PLATFORM
 4. check(): one request per planned listing, newest first, capped per run
 5. relist detection again, for listings the check said were removed
 
-To add a platform later (e.g. eBay in Phase 5), write collectors/ebay.py with
+To add a platform later (e.g. eBay in Phase 4), write collectors/ebay.py with
 the same collect(), check() and make_client() functions and add it to COLLECTORS.
 """
 

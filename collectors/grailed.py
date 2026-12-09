@@ -12,10 +12,11 @@ WHAT ONE RUN DOES
    listings newest-first, page by page, and stop once a page holds nothing new.
 2. Still up? Every listing we saved as active is looked up by ID (up to 1,000
    per request). If the search no longer returns it, the listing is "gone".
-3. Sold or removed? Each gone listing is looked up once on Grailed's public
+3. Sold or removed? (check(), run by the supervisor after relist detection)
+   A gone listing chosen for checking is looked up once on Grailed's public
    listing address (grailed.com/api/listings/<id>, the same data the listing
    page shows logged out). That tells us if it sold, for how much and when,
-   or if the seller removed it.
+   or if the seller removed it. Which listings get checked: see config.py.
 
 WHAT WE DON'T DO
 The search's sold-listings index needs a login, and listing web pages sit
@@ -216,18 +217,19 @@ def to_row(hit, category):
 # One full run
 # ---------------------------------------------------------------------------
 
-def collect(known_ids, active_ids, unchecked_gone_ids=(), client=None):
+def collect(known_ids, active_ids, client=None):
     """
-    known_ids:          every Grailed listing ID we've ever saved (to know when to stop paging)
-    active_ids:         the ones still marked active (to check if they're gone)
-    unchecked_gone_ids: gone listings from earlier runs whose sold/removed check hasn't worked yet
+    Steps 1 and 2: new listings, and which tracked ones are gone.
+    (Step 3, the sold/removed check, is check() below; the supervisor runs it
+    after relist detection so reposts cost no request.)
+
+    known_ids:  every Grailed listing ID we've ever saved (to know when to stop paging)
+    active_ids: the ones still marked active (to check if they're gone)
 
     Returns a dict:
       rows      - full rows for listings found in today's searches
       updates   - {listing_id: {"last_price": ...}} for tracked listings still up
       gone_ids  - tracked listings the search no longer returns
-      checks    - {listing_id: outcome} from the sold/removed check; outcome is
-                  {"status": "sold", "sold_price": ...} etc., or None if the check failed
       raw       - untouched Grailed responses, for the daily backup
       counts    - numbers for the run log and health check
     """
@@ -251,39 +253,42 @@ def collect(known_ids, active_ids, unchecked_gone_ids=(), client=None):
         else:
             updates[oid] = {"last_price": float(rec["price"])}
 
-    # Step 3: sold or removed? One request per gone listing: today's first,
-    # then older ones still waiting, up to MAX_SOLD_CHECKS_PER_RUN.
-    queue = list(dict.fromkeys([str(i) for i in gone_ids] + [str(i) for i in unchecked_gone_ids]))
-    queue = [i for i in queue if i not in rows]  # back in today's search = not gone after all
-    checks, raw_checks = {}, {}
-    for listing_id in queue[:config.MAX_SOLD_CHECKS_PER_RUN]:
-        result, data = client.fetch_listing(listing_id)
-        raw_checks[listing_id] = {"result": result, "data": data}
-        checks[listing_id] = classify_listing(result, data)
-    outcomes = [o["status"] if o else "failed" for o in checks.values()]
-
     new_count = sum(1 for i in rows if i not in known_ids)
     return {
         "rows": list(rows.values()),
         "updates": updates,
         "gone_ids": gone_ids,
-        "checks": checks,
-        "raw": {"fetched_at": datetime.now(timezone.utc).isoformat(), "search": raw_search,
-                "lookups": looked_up, "checks": raw_checks},
+        "raw": {"fetched_at": datetime.now(timezone.utc).isoformat(), "search": raw_search, "lookups": looked_up},
         "counts": {
             "seen_in_search": len(rows),
             "new": new_count,
             "still_active": len(updates) + len(rows),
             "gone": len(gone_ids),
-            "checked": len(checks),
-            "sold": outcomes.count("sold"),
-            "removed": outcomes.count("removed"),
-            "check_failed": outcomes.count("failed"),
-            "check_backlog": max(0, len(queue) - config.MAX_SOLD_CHECKS_PER_RUN),
-            "requests": client.request_count,
             "capped": " ".join(capped),  # categories that hit MAX_PAGES_PER_CATEGORY
         },
     }
+
+
+def check(listing_ids, client=None):
+    """
+    Sold or removed? One request per listing, in the order given.
+    The supervisor decides which listings to check (relists and skipped ones
+    are left out before we get here, so they cost no request).
+
+    Returns {"checks": {listing_id: outcome or None}, "raw": {listing_id: kept fields}}.
+    """
+    client = client or GrailedClient()
+    checks, raw = {}, {}
+    for listing_id in listing_ids:
+        result, data = client.fetch_listing(listing_id)
+        raw[str(listing_id)] = {"result": result, "data": data}
+        checks[str(listing_id)] = classify_listing(result, data)
+    return {"checks": checks, "raw": raw}
+
+
+# The supervisor makes one client per run and passes it to collect() and
+# check(), so the search key is fetched once and requests are counted together.
+make_client = GrailedClient
 
 
 def fetch_new_for_category(client, category, category_filter, known_ids, rows, raw_search):

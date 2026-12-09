@@ -5,8 +5,16 @@ Discord when something breaks or looks off.
 HOW TO RUN
     .venv/bin/python run_all.py
 
+ORDER OF ONE RUN, PER PLATFORM
+1. collect(): new listings + which tracked ones are gone
+2. relist detection (no requests): same-seller reposts become "relisted"
+3. plan_checks(): decide which gone listings get a sold/removed check
+   (price floor and clothing sample, see config.py)
+4. check(): one request per planned listing, newest first, capped per run
+5. relist detection again, for listings the check said were removed
+
 To add a platform later (e.g. eBay in Phase 5), write collectors/ebay.py with
-the same `collect(known_ids, active_ids, unchecked_gone_ids)` function and add it to COLLECTORS.
+the same collect(), check() and make_client() functions and add it to COLLECTORS.
 """
 
 import sys
@@ -18,9 +26,9 @@ import storage
 from alerts import send_discord
 from collectors import grailed
 
-# platform name -> its collect() function
+# platform name -> its collector module
 COLLECTORS = {
-    "grailed": grailed.collect,
+    "grailed": grailed,
 }
 
 
@@ -58,38 +66,78 @@ def health_warnings(platform, counts, history):
     return warnings
 
 
+def size_warnings(listings_csv_mb):
+    """listings.csv must stay under GitHub's 100 MB file limit; warn early."""
+    if listings_csv_mb >= config.LISTINGS_CSV_WARN_MB:
+        return [f"data/listings.csv is {listings_csv_mb:.1f} MB (warning level {config.LISTINGS_CSV_WARN_MB} MB, "
+                f"GitHub's limit is 100 MB). Time to do the README's 'Storage upkeep' item."]
+    return []
+
+
+def run_platform(platform, module, listings, today):
+    """Run one platform's collector start to finish. Returns (counts, number of price changes)."""
+    client = module.make_client()
+    known = [lid for (p, lid) in listings if p == platform]
+    active = [lid for (p, lid), row in listings.items() if p == platform and row["status"] == "active"]
+
+    # 1. New listings and which tracked ones are gone.
+    result = module.collect(known, active, client=client)
+    storage.save_raw(platform, today, result["raw"])  # backup first, before any converting
+    changes = storage.apply_results(listings, platform, result, today)
+    storage.append_rows("price_changes.csv", storage.PRICE_CHANGE_COLUMNS, changes)
+
+    # 2. Relists first: these cost no request.
+    relisted = storage.flag_relists(listings, today)
+
+    # 3 + 4. Decide which gone listings to check, then check them (newest first, capped).
+    skipped = storage.plan_checks(listings, platform)
+    queue, backlog = storage.check_queue(listings, platform, config.MAX_SOLD_CHECKS_PER_RUN)
+    checked = module.check(queue, client=client)
+    storage.apply_checks(listings, platform, checked["checks"], today)
+    result["raw"]["checks"] = checked["raw"]
+    storage.save_raw(platform, today, result["raw"])  # backup again, now with the checks
+
+    # 5. Listings the check called "removed" may be reposts too.
+    relisted += storage.flag_relists(listings, today)
+
+    outcomes = [o["status"] if o else "failed" for o in checked["checks"].values()]
+    relisted += outcomes.count("relisted")  # ones Grailed itself linked to a repost
+    counts = {
+        **result["counts"], **skipped,
+        "checked": len(outcomes), "sold": outcomes.count("sold"), "removed": outcomes.count("removed"),
+        "check_failed": outcomes.count("failed"), "check_backlog": backlog,
+        "relisted": relisted, "requests": client.request_count,
+    }
+    return counts, len(changes)
+
+
 def main():
     today = datetime.now(timezone.utc).date().isoformat()
     listings = storage.load_listings()
     history = storage.read_run_log()
-    problems = []
+    problems, logs = [], []
 
-    for platform, collect in COLLECTORS.items():
-        known = [lid for (p, lid) in listings if p == platform]
-        active = [lid for (p, lid), row in listings.items() if p == platform and row["status"] == "active"]
-        unchecked = [lid for (p, lid), row in listings.items() if p == platform and storage.needs_check(row)]
+    for platform, module in COLLECTORS.items():
         log = {"date": today, "platform": platform}
         try:
-            result = collect(known, active, unchecked)
-            storage.save_raw(platform, today, result["raw"])  # backup first, before any converting
-            changes = storage.apply_results(listings, platform, result, today)
-            storage.append_rows("price_changes.csv", storage.PRICE_CHANGE_COLUMNS, changes)
-            # Relists: ones Grailed itself linked, plus our same-seller/similar-title check.
-            relisted_by_grailed = sum(1 for o in result.get("checks", {}).values() if o and o["status"] == "relisted")
-            relisted = relisted_by_grailed + storage.flag_relists(listings, today)
-            counts = {**result["counts"], "relisted": relisted}
+            counts, n_changes = run_platform(platform, module, listings, today)
             log.update(counts)
-            print(f"{platform}: {counts}, price changes: {len(changes)}")
+            print(f"{platform}: {counts}, price changes: {n_changes}")
             problems += health_warnings(platform, counts, history)
         except Exception as e:
             # One collector breaking must not stop the others.
             traceback.print_exc()
             log["error"] = f"{type(e).__name__}: {e}"[:300]
             problems.append(f"{platform} collector failed: {log['error']}")
-        storage.append_rows("run_log.csv", storage.RUN_LOG_COLUMNS, [log])
+        logs.append(log)
 
     storage.save_listings(listings)
-    print(f"Saved {len(listings)} listings to {config.DATA_DIR}/listings.csv")
+    size_mb = storage.file_size_mb("listings.csv")
+    print(f"Saved {len(listings)} listings to {config.DATA_DIR}/listings.csv ({size_mb} MB)")
+    problems += size_warnings(size_mb)
+    for log in logs:
+        log["listings_csv_mb"] = size_mb
+    storage.append_rows("run_log.csv", storage.RUN_LOG_COLUMNS, logs)
 
     if problems:
         send_discord("⚠️ CH Market Data run on " + today + ":\n- " + "\n- ".join(problems))

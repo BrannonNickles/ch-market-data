@@ -6,14 +6,17 @@ Settings for the collectors. Change things here, not in the code.
 # Which Grailed categories to collect.
 # Left side: our short name (saved in the `category` column).
 # Right side: Grailed's filter for that category (checked against real data
-# on 2026-12-09). To add hoodies later, remove the # in front of that line.
+# on 2026-12-09). To add a category, add a line; to drop one, put # in front.
+# Chrome Hearts listings per day, measured 2026-12-09, in the comments.
 # ---------------------------------------------------------------------------
 GRAILED_CATEGORIES = {
-    "jewelry": "category_path:accessories.jewelry_watches",
-    "womens_jewelry": "category:womens_jewelry",
-    "hats": "category_path:accessories.hats",
-    # "hoodies": "category_path:tops.sweatshirts_hoodies",
-    # "tees": "category_path:tops.short_sleeve_shirts",
+    "jewelry": "category_path:accessories.jewelry_watches",  # ~485/day
+    "womens_jewelry": "category:womens_jewelry",  # ~5/day
+    "hats": "category_path:accessories.hats",  # ~69/day
+    "tops": "category:tops",  # ~400/day: tees, hoodies, long sleeves, button-ups, sweaters...
+    "womens_tops": "category:womens_tops",  # ~17/day
+    "bottoms": "category:bottoms",  # ~42/day: sweats, pants, denim, shorts
+    "womens_bottoms": "category:womens_bottoms",  # ~5/day
 }
 
 # Chrome Hearts' designer ID on Grailed.
@@ -33,8 +36,26 @@ LOOKUP_BATCH = 1000  # listings checked per "is it still up?" request (Grailed's
 
 # When a listing disappears, we look it up once on Grailed's public listing
 # address to see if it sold (and for how much) or was removed.
-MAX_SOLD_CHECKS_PER_RUN = 300  # one request each; extras wait for the next run
+MAX_SOLD_CHECKS_PER_RUN = 800  # one request each (~40 min at 3 s); extras wait for the next run
 MAX_CHECK_ATTEMPTS = 3  # give up on a listing after this many failed checks
+
+# Which disappeared listings get a sold/removed check (decided once per listing):
+#  - under MIN_PRICE_TO_CHECK: never checked (stays "gone")
+#  - categories in CHECK_SAMPLE_RATE: only that share is checked, picked at
+#    random but repeatably from the listing ID. Any category not listed: all checked.
+# When analysing, each checked clothing sale stands for 1 / rate sales (1 / 0.25 = 4).
+MIN_PRICE_TO_CHECK = 100
+CHECK_SAMPLE_RATE = {
+    "tops": 0.25,
+    "womens_tops": 0.25,
+    "bottoms": 0.25,
+    "womens_bottoms": 0.25,
+}
+
+# ---------------------------------------------------------------------------
+# Storage size: GitHub refuses files over 100 MB. Warn well before that.
+# ---------------------------------------------------------------------------
+LISTINGS_CSV_WARN_MB = 40
 
 # ---------------------------------------------------------------------------
 # Relist detection: a listing that goes away and comes back as a "new" one

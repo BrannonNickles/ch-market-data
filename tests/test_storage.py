@@ -148,7 +148,7 @@ def test_sold_check_saves_real_sold_price():
     listings = {}
     row = gone_listing(listings, price=1139)
     sold = {"status": "sold", "sold_price": 880.0, "sold_at": "2025-06-30", "sold_shipping_price": 75.0}
-    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": sold}}, "2026-12-10")
+    storage.apply_checks(listings, "grailed", {"1": sold}, "2026-12-10")
     assert row["status"] == "sold"
     assert (row["sold_price"], row["sold_at"], row["sold_shipping_price"]) == (880.0, "2025-06-30", 75.0)
     assert row["last_price"] == 1139  # asking price kept next to the sold price
@@ -159,7 +159,7 @@ def test_sold_check_saves_real_sold_price():
 def test_removed_check():
     listings = {}
     row = gone_listing(listings)
-    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "removed"}}}, "2026-12-10")
+    storage.apply_checks(listings, "grailed", {"1": {"status": "removed"}}, "2026-12-10")
     assert row["status"] == "removed" and row["sold_price"] in (None, "")
 
 
@@ -168,7 +168,7 @@ def test_failed_check_retries_then_gives_up():
     row = gone_listing(listings)
     for day in ("2026-12-10", "2026-12-11", "2026-12-12"):
         assert storage.needs_check(row)
-        storage.apply_results(listings, "grailed", {**result(), "checks": {"1": None}}, day)
+        storage.apply_checks(listings, "grailed", {"1": None}, day)
     assert row["status"] == "gone"
     assert row["check_attempts"] == config.MAX_CHECK_ATTEMPTS
     assert not storage.needs_check(row)  # stops trying after 3 failures
@@ -177,7 +177,7 @@ def test_failed_check_retries_then_gives_up():
 def test_confirmed_sale_is_never_flagged_as_relist():
     listings = {}
     gone_listing(listings, 1, title="Chrome Hearts Cross Ring")
-    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "sold", "sold_price": 500.0}}}, "2026-12-10")
+    storage.apply_checks(listings, "grailed", {"1": {"status": "sold", "sold_price": 500.0}}, "2026-12-10")
     storage.apply_results(listings, "grailed", result([make_row(2, title="Chrome Hearts Cross Ring", listed="2026-12-10")]), "2026-12-10")
     assert storage.flag_relists(listings, "2026-12-10") == 0
     assert listings[("grailed", "1")]["status"] == "sold"
@@ -186,7 +186,7 @@ def test_confirmed_sale_is_never_flagged_as_relist():
 def test_removed_then_reposted_is_flagged_as_relist():
     listings = {}
     gone_listing(listings, 1, title="Chrome Hearts Cross Ring")
-    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "removed"}}}, "2026-12-10")
+    storage.apply_checks(listings, "grailed", {"1": {"status": "removed"}}, "2026-12-10")
     storage.apply_results(listings, "grailed", result([make_row(2, title="Chrome Hearts Cross Ring", listed="2026-12-10")]), "2026-12-10")
     assert storage.flag_relists(listings, "2026-12-10") == 1
     assert listings[("grailed", "1")]["status"] == "relisted"

@@ -23,6 +23,7 @@ STATUS
 
 import csv
 import gzip
+import hashlib
 import json
 from datetime import date, timedelta
 from difflib import SequenceMatcher
@@ -34,15 +35,18 @@ LISTING_COLUMNS = [
     "platform", "listing_id", "url", "title", "category", "size", "condition",
     "seller_id", "last_price", "first_price", "price_drops", "status",
     "listed_at", "gone_at", "sold_price", "sold_shipping_price", "sold_at",
-    "checked_at", "check_attempts", "first_seen", "last_seen", "photo_url",
+    "checked_at", "check_attempts", "check_plan", "check_sample_rate",
+    "first_seen", "last_seen", "photo_url",
     "likely_relist_of", "product_id",
 ]
 PRICE_CHANGE_COLUMNS = ["platform", "listing_id", "date", "old_price", "new_price"]
 RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests",
-                   "error", "capped", "checked", "sold", "removed", "check_failed", "check_backlog"]
+                   "error", "capped", "checked", "sold", "removed", "check_failed", "check_backlog",
+                   "skipped_price", "skipped_sample", "listings_csv_mb"]
 
 NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int,
-                  "sold_price": float, "sold_shipping_price": float, "check_attempts": int}
+                  "sold_price": float, "sold_shipping_price": float, "check_attempts": int,
+                  "check_sample_rate": float}
 
 # Statuses that mean "this listing is finished" (we stop checking it).
 FINAL_STATUSES = ("sold", "removed", "relisted")
@@ -167,7 +171,8 @@ def apply_results(listings, platform, result, today):
         existing["last_seen"] = today
         if existing["status"] != "active":  # it came back (e.g. seller re-enabled it)
             existing["status"] = "active"
-            for col in ("gone_at", "sold_price", "sold_shipping_price", "sold_at", "checked_at"):
+            for col in ("gone_at", "sold_price", "sold_shipping_price", "sold_at", "checked_at",
+                        "check_plan", "check_sample_rate"):
                 existing[col] = ""
             existing["check_attempts"] = 0
 
@@ -185,8 +190,74 @@ def apply_results(listings, platform, result, today):
         if listing is not None and listing["status"] == "active":
             listing["status"], listing["gone_at"] = "gone", today
 
-    # Sold/removed checks on gone listings.
-    for listing_id, outcome in result.get("checks", {}).items():
+    return price_changes
+
+
+# ---------------------------------------------------------------------------
+# Sold/removed checks: which gone listings to check, and saving the answers
+# ---------------------------------------------------------------------------
+
+def in_sample(platform, listing_id, rate):
+    """
+    Is this listing in the random sample? We turn the listing ID into a number
+    between 0 and 1 with a hash (a scrambling function), and take it if that
+    number is under `rate`. It behaves like a coin flip, but the same listing
+    always gets the same answer, so reruns and tests are repeatable.
+    """
+    if rate >= 1:
+        return True
+    digest = hashlib.sha256(f"{platform}:{listing_id}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") / 2**64 < rate
+
+
+def plan_checks(listings, platform):
+    """
+    Decide, once per gone listing, whether it gets a sold/removed check:
+      check        yes
+      skip_price   no: last asking price under MIN_PRICE_TO_CHECK
+      skip_sample  no: its category is sampled (CHECK_SAMPLE_RATE) and it wasn't picked
+    Runs after relist detection, so listings already called relists are never planned.
+    Returns {"skipped_price": n, "skipped_sample": n} for the run log.
+    """
+    skipped = {"skipped_price": 0, "skipped_sample": 0}
+    for listing in listings.values():
+        if listing["platform"] != platform or listing["status"] != "gone" or listing.get("check_plan"):
+            continue
+        rate = config.CHECK_SAMPLE_RATE.get(listing.get("category"), 1.0)
+        listing["check_sample_rate"] = rate
+        if (listing.get("last_price") or 0) < config.MIN_PRICE_TO_CHECK:
+            listing["check_plan"] = "skip_price"
+            skipped["skipped_price"] += 1
+        elif not in_sample(platform, listing["listing_id"], rate):
+            listing["check_plan"] = "skip_sample"
+            skipped["skipped_sample"] += 1
+        else:
+            listing["check_plan"] = "check"
+    return skipped
+
+
+def needs_check(listing):
+    """A gone listing planned for checking whose check hasn't worked yet and hasn't used up its tries."""
+    return (listing["status"] == "gone"
+            and listing.get("check_plan") in ("check", "", None)  # blank = from before plans existed
+            and (listing.get("check_attempts") or 0) < config.MAX_CHECK_ATTEMPTS)
+
+
+def check_queue(listings, platform, limit):
+    """
+    Listings to check this run: most recently gone first, then older ones still
+    waiting. Returns (ids to check now, how many wait for the next run).
+    """
+    waiting = [l for l in listings.values() if l["platform"] == platform and needs_check(l)]
+    waiting.sort(key=lambda l: (l.get("gone_at") or "", int(l["listing_id"]) if l["listing_id"].isdigit() else 0),
+                 reverse=True)
+    ids = [l["listing_id"] for l in waiting]
+    return ids[:limit], max(0, len(ids) - limit)
+
+
+def apply_checks(listings, platform, checks, today):
+    """Save sold/removed answers. `checks` is {listing_id: outcome, or None if the check failed}."""
+    for listing_id, outcome in checks.items():
         listing = listings.get((platform, str(listing_id)))
         if listing is None or listing["status"] != "gone":
             continue
@@ -200,12 +271,10 @@ def apply_results(listings, platform, result, today):
             listing["sold_shipping_price"] = outcome.get("sold_shipping_price")
             listing["sold_at"] = outcome.get("sold_at") or ""
 
-    return price_changes
 
-
-def needs_check(listing):
-    """A gone listing whose sold/removed check hasn't worked yet and hasn't used up its tries."""
-    return listing["status"] == "gone" and (listing.get("check_attempts") or 0) < config.MAX_CHECK_ATTEMPTS
+def file_size_mb(name):
+    path = data_path(name)
+    return round(path.stat().st_size / 1e6, 2) if path.exists() else 0.0
 
 
 # ---------------------------------------------------------------------------

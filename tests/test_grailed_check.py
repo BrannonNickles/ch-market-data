@@ -90,31 +90,20 @@ def test_fetch_bot_check_is_a_failure_not_removed():
     assert client.fetch_listing("1") == ("failed", "HTTP 403")
 
 
-# --- collect step 3: which gone listings get checked ---
+# --- check(): one request per listing given ---
 
 class FakeClient:
-    """Pretends to be Grailed: no new listings in search, a set of tracked ones vanished."""
-
-    def __init__(self, vanished):
-        self.vanished, self.fetched, self.request_count = set(vanished), [], 0
-
-    def search_page(self, category_filter, page, before_ts=None):
-        return {"hits": [], "nbPages": 0}
-
-    def lookup(self, ids):
-        return {i: (None if i in self.vanished else {"price": 100}) for i in ids}
+    def __init__(self):
+        self.fetched, self.request_count = [], 0
 
     def fetch_listing(self, listing_id):
         self.fetched.append(listing_id)
         return "ok", {**SOLD, "id": int(listing_id)}
 
 
-def test_newly_gone_checked_first_then_backlog(monkeypatch):
-    monkeypatch.setattr(config, "MAX_SOLD_CHECKS_PER_RUN", 3)
-    client = FakeClient(vanished={"10", "11"})
-    result = grailed.collect(known_ids=["10", "11", "12"], active_ids=["10", "11", "12"],
-                             unchecked_gone_ids=["5", "6"], client=client)
-    assert client.fetched == ["10", "11", "5"]  # today's gone first, then the oldest waiting; cap of 3
-    assert result["counts"]["sold"] == 3
-    assert result["counts"]["check_backlog"] == 1  # "6" waits for the next run
-    assert "buyer_id" not in json.dumps(result["raw"]["checks"])
+def test_check_fetches_each_listing_once_and_keeps_no_private_fields():
+    client = FakeClient()
+    out = grailed.check(["10", "11"], client=client)
+    assert client.fetched == ["10", "11"]
+    assert out["checks"]["10"]["status"] == "sold"
+    assert "buyer_id" not in json.dumps(out["raw"])

@@ -69,6 +69,8 @@ Every collector saves listings in the same shape, whatever the platform, in `dat
 | `listed_at` | `2026-12-01` | when the seller posted it |
 | `gone_at` | `2026-12-09` | when we noticed it leave the active listings |
 | `checked_at` / `check_attempts` | date / `1` | when we confirmed sold or removed, and how many tries it took |
+| `check_plan` | `check` / `skip_price` / `skip_sample` | whether this gone listing gets a sold/removed check (see below) |
+| `check_sample_rate` | `0.25` | share of its category that gets checked; use it to scale counts |
 | `first_seen` / `last_seen` | dates | when our collector saw it |
 | `photo_url` | `https://...` | first photo |
 | `likely_relist_of` | `48100021` | if this looks like a repost of an older listing |
@@ -79,14 +81,23 @@ Every collector saves listings in the same shape, whatever the platform, in `dat
 - `sold`: sold, with the platform's real sold price and date.
 - `removed`: taken down without selling (deleted, expired, hidden, refunded, or no longer exists).
 - `relisted`: taken down and posted again as a new listing, so not a sale. Grailed's own repost link, or the same seller posting a near-identical title within 7 days.
-- `gone`: left the active listings, but the sold/removed check hasn't worked yet. Retried each run, up to 3 times.
+- `gone`: left the active listings and not (yet) confirmed. Either its check hasn't worked yet (retried each run, up to 3 times), or it was never going to be checked (see below).
+
+**Which gone listings get a sold/removed check** (one request each, so we're choosy):
+1. Relists are spotted first, from our own data, so they cost no request.
+2. Last asking price under $100: no check (`skip_price`).
+3. Jewelry and hats: every one is checked.
+4. Tops and bottoms (men's and women's): a random 25% is checked (`skip_sample` for the rest). The pick comes from a hash of the listing ID, so it's random but repeatable. **When analysing, each checked clothing sale stands for 4 sales** (1 ÷ `check_sample_rate`).
+5. At most 800 checks per run, newest first; any leftovers carry over to the next day.
+
+All of this is set in `config.py`.
 
 `last_price` next to `sold_price` shows how far under asking things really sell. In the first example we checked, a piece asking $1,139 sold for $880, 23% under.
 
 Other files in `data/`:
 - `price_changes.csv`: one row per price change (date, old price, new price).
-- `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, failed checks, requests made, errors, and any category that hit the page limit.
-- `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes.
+- `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, skipped checks, failed checks, requests made, errors, any category that hit the page limit, and the size of `listings.csv`.
+- `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes. About 1.2 MB a day once clothing is included (see Storage upkeep in the roadmap).
 
 ## What we can and can't see
 
@@ -100,7 +111,10 @@ From each listing record we keep only market fields: sold or not, prices, dates,
 
 ## Roadmap
 
-- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, women's jewelry, hats), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted. *Start ASAP so data builds up.*
+- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, hats, tops, bottoms, plus the women's versions), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted. *Start ASAP so data builds up.*
+- [ ] **Storage upkeep, by 2027-02-09.** `listings.csv` grows ~110 MB a year and GitHub refuses files over 100 MB; raw backups grow ~440 MB a year and GitHub recommends repos under 1 GB. Each run warns on Discord once `listings.csv` passes 40 MB.
+  1. Move `sold` / `removed` / `relisted` rows older than 60 days into monthly files (`data/archive/listings-YYYY-MM.csv`), so `listings.csv` stays well under 100 MB.
+  2. Keep the last 90 days of raw backups in the repo and move older months to GitHub Releases (one compressed file per month), so the repo stays under 1 GB.
 - [ ] **Phase 2: Catalog + matching.** About 50 products to start (rings, pendants, hats), AI matching, spot-check accuracy.
 - [ ] **Phase 3: Analysis + dashboard.** Average listed vs. sold, sell-through, days to sell, top 25 movers.
 - [ ] **Phase 4: Deal alerts.** Underpriced top movers → Discord with suggested offer.
@@ -121,7 +135,7 @@ Example: a piece averages $800 sold, ~13% Grailed fees, $15 shipping → keep ~$
 
 ## Ground rules
 
-- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (one run a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run is about 5–30 search requests, plus one request per listing that disappeared that day (at most 300), all 3 seconds apart.
+- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (one run a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run, once the tracked pool has filled up (a few weeks), is about 20 search requests, ~60 "still up?" lookups and up to ~700 sold/removed checks (capped at 800), all 3 seconds apart: roughly 750 requests and 40 minutes.
 - **Suggestions only.** The tool never sends offers or messages by itself. A person decides.
 - **Underpriced can mean fake.** Listings far below market get flagged for an authenticity check, not called a deal.
 - **No secrets in the code.** Webhook links and any keys go in GitHub repository secrets.
@@ -141,9 +155,9 @@ python3 -m venv .venv
 .venv/bin/python run_all.py       # a real collection into data/
 ```
 
-**Add a category** (e.g. hoodies): uncomment its line in `GRAILED_CATEGORIES` in `config.py`.
+**Add a category:** add a line to `GRAILED_CATEGORIES` in `config.py` with Grailed's category value (e.g. `"outerwear": "category:outerwear"`). To check only a share of its disappearances, add it to `CHECK_SAMPLE_RATE`.
 
-**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, a category hitting its page limit, most sold/removed checks failing, or checks piling up past the per-run limit.
+**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, a category hitting its page limit, most sold/removed checks failing, checks piling up past the per-run limit, or `listings.csv` passing 40 MB.
 
 **Busy days:** Grailed's search returns at most 1,000 results per query, and one bulk seller can post close to that in a day. The collector reads newest-first and, when a query runs out, starts a new one for listings posted before the oldest it just got, until it reaches listings we already have. It stops at `MAX_PAGES_PER_CATEGORY` (30 pages = 3,000 listings) per category per run and warns if it gets there.
 

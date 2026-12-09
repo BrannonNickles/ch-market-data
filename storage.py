@@ -1,0 +1,211 @@
+"""
+Saving and updating the dataset.
+
+FILES (all in data/)
+  listings.csv       one row per listing, every platform, kept up to date
+  price_changes.csv  one row every time a listing's price changes (never edited, only added to)
+  run_log.csv        one row per collector per run: how many listings it saw
+  raw/<platform>/YYYY-MM-DD.json.gz   that day's untouched responses, compressed
+
+A listing is identified by (platform, listing_id), so the same ID on two
+different sites never gets mixed up, and the same listing seen twice is
+never saved twice (that's the "de-dupe").
+
+STATUS
+  active    still up for sale the last time we checked
+  gone      disappeared: sold OR taken down by the seller (Grailed doesn't let
+            us tell which without logging in)
+  relisted  disappeared, but the same seller put up a near-identical listing
+            soon after, so it's almost certainly not a sale
+"""
+
+import csv
+import gzip
+import json
+from datetime import date, timedelta
+from difflib import SequenceMatcher
+from pathlib import Path
+
+import config
+
+LISTING_COLUMNS = [
+    "platform", "listing_id", "url", "title", "category", "size", "condition",
+    "seller_id", "last_price", "first_price", "price_drops", "status",
+    "listed_at", "gone_at", "first_seen", "last_seen", "photo_url",
+    "likely_relist_of", "product_id",
+]
+PRICE_CHANGE_COLUMNS = ["platform", "listing_id", "date", "old_price", "new_price"]
+RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests", "error"]
+
+NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int}
+
+
+def data_path(name):
+    return Path(config.DATA_DIR) / name
+
+
+# ---------------------------------------------------------------------------
+# Reading and writing CSV files
+# ---------------------------------------------------------------------------
+
+def load_listings(path=None):
+    """Read listings.csv into a dict keyed by (platform, listing_id)."""
+    path = Path(path or data_path("listings.csv"))
+    listings = {}
+    if not path.exists():
+        return listings
+    with path.open(newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            for col, kind in NUMBER_COLUMNS.items():
+                row[col] = kind(row[col]) if row.get(col) not in (None, "") else None
+            listings[(row["platform"], row["listing_id"])] = row
+    return listings
+
+
+def save_listings(listings, path=None):
+    """Write all listings back to listings.csv, sorted so the file changes as little as possible."""
+    path = Path(path or data_path("listings.csv"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=LISTING_COLUMNS, extrasaction="ignore")
+        writer.writeheader()
+        for key in sorted(listings, key=lambda k: (k[0], int(k[1]) if k[1].isdigit() else k[1])):
+            writer.writerow({c: ("" if listings[key].get(c) is None else listings[key].get(c)) for c in LISTING_COLUMNS})
+
+
+def append_rows(name, columns, rows):
+    """Add rows to the end of a log-style CSV (creating it with a header the first time)."""
+    path = data_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    is_new = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+        if is_new:
+            writer.writeheader()
+        writer.writerows(rows)
+
+
+def read_run_log():
+    path = data_path("run_log.csv")
+    if not path.exists():
+        return []
+    with path.open(newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def save_raw(platform, day, payload):
+    """Save the day's untouched responses as compressed JSON so we can reprocess them later."""
+    path = data_path(f"raw/{platform}/{day}.json.gz")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        json.dump(payload, f)
+    return path
+
+
+def load_raw(path):
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------------------
+# Merging a collector's results into the dataset
+# ---------------------------------------------------------------------------
+
+def _record_price(listing, new_price, today, price_changes):
+    """If the price moved, log it and count it if it went down."""
+    old_price = listing.get("last_price")
+    if old_price is not None and new_price != old_price:
+        price_changes.append({
+            "platform": listing["platform"], "listing_id": listing["listing_id"],
+            "date": today, "old_price": old_price, "new_price": new_price,
+        })
+        if new_price < old_price:
+            listing["price_drops"] = (listing.get("price_drops") or 0) + 1
+    listing["last_price"] = new_price
+
+
+def apply_results(listings, platform, result, today):
+    """
+    Merge one collector's results into `listings` (changed in place).
+    Returns the list of price changes made today.
+    """
+    price_changes = []
+
+    # Listings found in today's search: add new ones, refresh existing ones.
+    for row in result["rows"]:
+        key = (platform, row["listing_id"])
+        existing = listings.get(key)
+        if existing is None:
+            new = dict(row)
+            new.update({"first_seen": today, "last_seen": today, "gone_at": "",
+                        "likely_relist_of": "", "product_id": ""})
+            listings[key] = new
+            continue
+        _record_price(existing, row["last_price"], today, price_changes)
+        # Refresh details a seller can edit; keep first_price, price_drops and our dates.
+        for col in ("url", "title", "category", "size", "condition", "seller_id", "photo_url"):
+            existing[col] = row[col]
+        existing["last_seen"] = today
+        if existing["status"] != "active":  # it came back (e.g. seller re-enabled it)
+            existing["status"], existing["gone_at"] = "active", ""
+
+    # Tracked listings that are still up: update price and last_seen.
+    for listing_id, update in result["updates"].items():
+        listing = listings.get((platform, str(listing_id)))
+        if listing is None:
+            continue
+        _record_price(listing, update["last_price"], today, price_changes)
+        listing["last_seen"] = today
+
+    # Tracked listings that disappeared.
+    for listing_id in result["gone_ids"]:
+        listing = listings.get((platform, str(listing_id)))
+        if listing is not None and listing["status"] == "active":
+            listing["status"], listing["gone_at"] = "gone", today
+
+    return price_changes
+
+
+# ---------------------------------------------------------------------------
+# Relist detection
+# ---------------------------------------------------------------------------
+
+def titles_similar(a, b):
+    ratio = SequenceMatcher(None, (a or "").lower(), (b or "").lower()).ratio()
+    return ratio >= config.RELIST_TITLE_SIMILARITY
+
+
+def flag_relists(listings, today):
+    """
+    A seller who deletes a listing and posts it again isn't making a sale.
+    For each listing that went "gone" recently, look for another listing from
+    the same seller, first seen within RELIST_WINDOW_DAYS of it going, with a
+    very similar title. If found: old -> "relisted", new.likely_relist_of = old ID.
+    Returns how many were flagged.
+    """
+    window = timedelta(days=config.RELIST_WINDOW_DAYS)
+    today_d = date.fromisoformat(today)
+
+    # Group listings by seller so we only compare a seller's own listings.
+    by_seller = {}
+    for listing in listings.values():
+        if listing.get("seller_id"):
+            by_seller.setdefault((listing["platform"], listing["seller_id"]), []).append(listing)
+
+    flagged = 0
+    for old in listings.values():
+        if old["status"] != "gone" or not old.get("seller_id") or not old.get("gone_at"):
+            continue
+        gone_d = date.fromisoformat(old["gone_at"])
+        if today_d - gone_d > window:
+            continue  # too long ago to still be looking
+        for new in by_seller[(old["platform"], old["seller_id"])]:
+            if new is old or new.get("likely_relist_of") or not new.get("first_seen"):
+                continue
+            seen_d = date.fromisoformat(new["first_seen"])
+            if abs(seen_d - gone_d) <= window and new["listed_at"] >= old["listed_at"] and titles_similar(old["title"], new["title"]):
+                old["status"] = "relisted"
+                new["likely_relist_of"] = old["listing_id"]
+                flagged += 1
+                break
+    return flagged

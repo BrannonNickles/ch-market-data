@@ -1,0 +1,13 @@
+# Python's private copy of packages for this project (recreate with: pip install -r requirements.txt)
+.venv/
+__pycache__/
+.pytest_cache/
+
+# Local secrets, never committed
+.env
+
+# macOS clutter
+.DS_Store
+
+# Test output from scripts/explore_grailed.py (sample data, not part of the dataset)
+scripts/explore_output/

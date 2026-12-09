@@ -1,0 +1,155 @@
+{
+  "category_path_size": "accessories.jewelry_watches.one_size",
+  "deleted": false,
+  "designers": [
+    {
+      "id": 405,
+      "name": "Chrome Hearts"
+    }
+  ],
+  "styles": [],
+  "user": {
+    "id": 999001,
+    "username": "ogcloset",
+    "total_bought_and_sold": 2017,
+    "avatar_url": "https://media-assets.grailed.com/prd/avatar/999001/30b4ddc33a2b449d9ab7d7bd614337f0",
+    "seller_score": {
+      "rating_average": 4.896293152235427,
+      "rating_count": 1178
+    },
+    "trusted_seller": true
+  },
+  "sold_at_i": 0,
+  "shipping": {
+    "us": {
+      "amount": 15,
+      "enabled": true
+    },
+    "ca": {
+      "amount": 20,
+      "enabled": true
+    },
+    "uk": {
+      "amount": 20,
+      "enabled": true
+    },
+    "eu": {
+      "amount": 20,
+      "enabled": true
+    },
+    "asia": {
+      "amount": 20,
+      "enabled": true
+    },
+    "au": {
+      "amount": 20,
+      "enabled": true
+    },
+    "other": {
+      "amount": 20,
+      "enabled": true
+    }
+  },
+  "photo_count": 5,
+  "followerno": 0,
+  "price_i": 1040,
+  "price": 1040,
+  "sold": false,
+  "sold_price": 0,
+  "_highlightResult": {
+    "category_path": {
+      "value": "accessories.jewelry_watches",
+      "matchLevel": "none",
+      "matchedWords": []
+    },
+    "color": {
+      "value": "multi",
+      "matchLevel": "none",
+      "matchedWords": []
+    },
+    "department": {
+      "value": "menswear",
+      "matchLevel": "none",
+      "matchedWords": []
+    },
+    "designers": [
+      {
+        "name": {
+          "value": "Chrome Hearts",
+          "matchLevel": "none",
+          "matchedWords": []
+        }
+      }
+    ],
+    "size": {
+      "value": "one size",
+      "matchLevel": "none",
+      "matchedWords": []
+    },
+    "title": {
+      "value": "Chrome Hearts Small Scroll Label Silver Ring",
+      "matchLevel": "none",
+      "matchedWords": []
+    },
+    "user": {
+      "username": {
+        "value": "ogcloset",
+        "matchLevel": "none",
+        "matchedWords": []
+      }
+    }
+  },
+  "bumped_at": "2026-12-09T18:05:44.936Z",
+  "buynow": true,
+  "created_at": "2026-12-09T18:05:51.730Z",
+  "department": "menswear",
+  "measurement_count": 0,
+  "color": "multi",
+  "badges": [],
+  "price_updated_at": "2026-12-09T18:05:51.730Z",
+  "repost_id": null,
+  "sold_at": null,
+  "sold_price_includes_shipping": null,
+  "cover_photo": {
+    "id": 857584740,
+    "listing_id": 114800566,
+    "created_at": "2026-12-09T18:05:44.801Z",
+    "updated_at": "2026-12-09T18:05:44.955Z",
+    "width": 800,
+    "height": 800,
+    "url": "https://media-assets.grailed.com/prd/listing/temp/668c8dca4d084be5b740c107224beda4",
+    "position": 0,
+    "rotate": 0,
+    "image_url": "https://media-assets.grailed.com/prd/listing/temp/668c8dca4d084be5b740c107224beda4"
+  },
+  "designer_names": "Chrome Hearts",
+  "location": "Asia",
+  "makeoffer": true,
+  "title": "Chrome Hearts Small Scroll Label Silver Ring",
+  "traits": [
+    {
+      "name": "color",
+      "value": "multi"
+    },
+    {
+      "name": "country_of_origin",
+      "value": "US"
+    }
+  ],
+  "category_path": "accessories.jewelry_watches",
+  "category": "accessories",
+  "created_at_i": 1796839551,
+  "price_drops": [],
+  "strata": "grailed",
+  "sold_shipping_price": null,
+  "heat_recency": 9489.655046296297,
+  "objectID": "114800566",
+  "category_size": "accessories.one_size",
+  "condition": "is_gently_used",
+  "dropped": false,
+  "heat_f": 4744.827523148148,
+  "id": 114800566,
+  "marketplace": "grailed",
+  "price_updated_at_i": 1796839551,
+  "size": "one size"
+}

@@ -33,3 +33,13 @@ def test_page_limit_warns():
     counts = {"seen_in_search": 3000, "still_active": 3000, "gone": 0, "capped": "jewelry"}
     warnings = health_warnings("grailed", counts, [])
     assert any("page limit for jewelry" in w for w in warnings)
+
+
+def test_most_checks_failing_warns():
+    counts = {"seen_in_search": 100, "still_active": 1000, "gone": 10, "checked": 10, "check_failed": 8}
+    assert any("checks failed" in w for w in health_warnings("grailed", counts, []))
+
+
+def test_check_backlog_warns():
+    counts = {"seen_in_search": 100, "still_active": 1000, "gone": 10, "check_backlog": 40}
+    assert any("waiting for a sold/removed check" in w for w in health_warnings("grailed", counts, []))

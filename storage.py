@@ -13,10 +13,12 @@ never saved twice (that's the "de-dupe").
 
 STATUS
   active    still up for sale the last time we checked
-  gone      disappeared: sold OR taken down by the seller (Grailed doesn't let
-            us tell which without logging in)
-  relisted  disappeared, but the same seller put up a near-identical listing
-            soon after, so it's almost certainly not a sale
+  sold      sold; sold_price / sold_at / sold_shipping_price are Grailed's real numbers
+  removed   taken down without selling (deleted, expired, hidden, refunded)
+  relisted  taken down and put up again as a new listing, so not a sale
+            (Grailed's own repost link, or same seller + near-identical title soon after)
+  gone      disappeared, but our sold/removed check hasn't worked yet
+            (it's retried each run, up to MAX_CHECK_ATTEMPTS times)
 """
 
 import csv
@@ -31,13 +33,19 @@ import config
 LISTING_COLUMNS = [
     "platform", "listing_id", "url", "title", "category", "size", "condition",
     "seller_id", "last_price", "first_price", "price_drops", "status",
-    "listed_at", "gone_at", "first_seen", "last_seen", "photo_url",
+    "listed_at", "gone_at", "sold_price", "sold_shipping_price", "sold_at",
+    "checked_at", "check_attempts", "first_seen", "last_seen", "photo_url",
     "likely_relist_of", "product_id",
 ]
 PRICE_CHANGE_COLUMNS = ["platform", "listing_id", "date", "old_price", "new_price"]
-RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests", "error", "capped"]
+RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests",
+                   "error", "capped", "checked", "sold", "removed", "check_failed", "check_backlog"]
 
-NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int}
+NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int,
+                  "sold_price": float, "sold_shipping_price": float, "check_attempts": int}
+
+# Statuses that mean "this listing is finished" (we stop checking it).
+FINAL_STATUSES = ("sold", "removed", "relisted")
 
 
 def data_path(name):
@@ -147,9 +155,9 @@ def apply_results(listings, platform, result, today):
         key = (platform, row["listing_id"])
         existing = listings.get(key)
         if existing is None:
-            new = dict(row)
-            new.update({"first_seen": today, "last_seen": today, "gone_at": "",
-                        "likely_relist_of": "", "product_id": ""})
+            new = {col: "" for col in LISTING_COLUMNS}  # every column present, blank by default
+            new.update(row)
+            new.update({"first_seen": today, "last_seen": today, "check_attempts": 0})
             listings[key] = new
             continue
         _record_price(existing, row["last_price"], today, price_changes)
@@ -158,7 +166,10 @@ def apply_results(listings, platform, result, today):
             existing[col] = row[col]
         existing["last_seen"] = today
         if existing["status"] != "active":  # it came back (e.g. seller re-enabled it)
-            existing["status"], existing["gone_at"] = "active", ""
+            existing["status"] = "active"
+            for col in ("gone_at", "sold_price", "sold_shipping_price", "sold_at", "checked_at"):
+                existing[col] = ""
+            existing["check_attempts"] = 0
 
     # Tracked listings that are still up: update price and last_seen.
     for listing_id, update in result["updates"].items():
@@ -174,7 +185,27 @@ def apply_results(listings, platform, result, today):
         if listing is not None and listing["status"] == "active":
             listing["status"], listing["gone_at"] = "gone", today
 
+    # Sold/removed checks on gone listings.
+    for listing_id, outcome in result.get("checks", {}).items():
+        listing = listings.get((platform, str(listing_id)))
+        if listing is None or listing["status"] != "gone":
+            continue
+        listing["check_attempts"] = (listing.get("check_attempts") or 0) + 1
+        if outcome is None:
+            continue  # check failed; stays "gone" and is retried next run (up to MAX_CHECK_ATTEMPTS)
+        listing["status"] = outcome["status"]
+        listing["checked_at"] = today
+        if outcome["status"] == "sold":
+            listing["sold_price"] = outcome.get("sold_price")
+            listing["sold_shipping_price"] = outcome.get("sold_shipping_price")
+            listing["sold_at"] = outcome.get("sold_at") or ""
+
     return price_changes
+
+
+def needs_check(listing):
+    """A gone listing whose sold/removed check hasn't worked yet and hasn't used up its tries."""
+    return listing["status"] == "gone" and (listing.get("check_attempts") or 0) < config.MAX_CHECK_ATTEMPTS
 
 
 # ---------------------------------------------------------------------------
@@ -186,10 +217,22 @@ def titles_similar(a, b):
     return ratio >= config.RELIST_TITLE_SIMILARITY
 
 
+def posted_after(new, old):
+    """
+    Was `new` posted after `old`? Grailed's listing IDs count up over time, so a
+    bigger ID is a newer listing; that's more precise than the posting date,
+    which has no time of day. Falls back to the date for IDs that aren't numbers.
+    """
+    if new["listing_id"].isdigit() and old["listing_id"].isdigit():
+        return int(new["listing_id"]) > int(old["listing_id"])
+    return new["listed_at"] >= old["listed_at"]
+
+
 def flag_relists(listings, today):
     """
     A seller who deletes a listing and posts it again isn't making a sale.
-    For each listing that went "gone" recently, look for another listing from
+    For each listing that went "gone" or "removed" recently (never "sold": a
+    confirmed sale stays a sale), look for another listing from
     the same seller, first seen within RELIST_WINDOW_DAYS of it going, with a
     very similar title. If found: old -> "relisted", new.likely_relist_of = old ID.
     Returns how many were flagged.
@@ -205,7 +248,7 @@ def flag_relists(listings, today):
 
     flagged = 0
     for old in listings.values():
-        if old["status"] != "gone" or not old.get("seller_id") or not old.get("gone_at"):
+        if old["status"] not in ("gone", "removed") or not old.get("seller_id") or not old.get("gone_at"):
             continue
         gone_d = date.fromisoformat(old["gone_at"])
         if today_d - gone_d > window:
@@ -214,7 +257,9 @@ def flag_relists(listings, today):
             if new is old or new.get("likely_relist_of") or not new.get("first_seen"):
                 continue
             seen_d = date.fromisoformat(new["first_seen"])
-            if abs(seen_d - gone_d) <= window and new["listed_at"] >= old["listed_at"] and titles_similar(old["title"], new["title"]):
+            if not posted_after(new, old):
+                continue  # a repost has to be newer than the listing it replaces
+            if abs(seen_d - gone_d) <= window and titles_similar(old["title"], new["title"]):
                 old["status"] = "relisted"
                 new["likely_relist_of"] = old["listing_id"]
                 flagged += 1

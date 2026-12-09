@@ -134,3 +134,80 @@ def test_run_log_gets_new_column_without_losing_old_rows():
     log = storage.read_run_log()
     assert log == [{"date": "2026-12-09", "new": "5", "capped": ""},
                    {"date": "2026-12-10", "new": "7", "capped": "hats"}]
+
+
+# --- sold/removed checks ---
+
+def gone_listing(listings, listing_id=1, **row_kwargs):
+    storage.apply_results(listings, "grailed", result([make_row(listing_id, **row_kwargs)]), "2026-12-09")
+    storage.apply_results(listings, "grailed", result(gone=[str(listing_id)]), "2026-12-10")
+    return listings[("grailed", str(listing_id))]
+
+
+def test_sold_check_saves_real_sold_price():
+    listings = {}
+    row = gone_listing(listings, price=1139)
+    sold = {"status": "sold", "sold_price": 880.0, "sold_at": "2025-06-30", "sold_shipping_price": 75.0}
+    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": sold}}, "2026-12-10")
+    assert row["status"] == "sold"
+    assert (row["sold_price"], row["sold_at"], row["sold_shipping_price"]) == (880.0, "2025-06-30", 75.0)
+    assert row["last_price"] == 1139  # asking price kept next to the sold price
+    assert row["checked_at"] == "2026-12-10"
+    assert not storage.needs_check(row)
+
+
+def test_removed_check():
+    listings = {}
+    row = gone_listing(listings)
+    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "removed"}}}, "2026-12-10")
+    assert row["status"] == "removed" and row["sold_price"] in (None, "")
+
+
+def test_failed_check_retries_then_gives_up():
+    listings = {}
+    row = gone_listing(listings)
+    for day in ("2026-12-10", "2026-12-11", "2026-12-12"):
+        assert storage.needs_check(row)
+        storage.apply_results(listings, "grailed", {**result(), "checks": {"1": None}}, day)
+    assert row["status"] == "gone"
+    assert row["check_attempts"] == config.MAX_CHECK_ATTEMPTS
+    assert not storage.needs_check(row)  # stops trying after 3 failures
+
+
+def test_confirmed_sale_is_never_flagged_as_relist():
+    listings = {}
+    gone_listing(listings, 1, title="Chrome Hearts Cross Ring")
+    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "sold", "sold_price": 500.0}}}, "2026-12-10")
+    storage.apply_results(listings, "grailed", result([make_row(2, title="Chrome Hearts Cross Ring", listed="2026-12-10")]), "2026-12-10")
+    assert storage.flag_relists(listings, "2026-12-10") == 0
+    assert listings[("grailed", "1")]["status"] == "sold"
+
+
+def test_removed_then_reposted_is_flagged_as_relist():
+    listings = {}
+    gone_listing(listings, 1, title="Chrome Hearts Cross Ring")
+    storage.apply_results(listings, "grailed", {**result(), "checks": {"1": {"status": "removed"}}}, "2026-12-10")
+    storage.apply_results(listings, "grailed", result([make_row(2, title="Chrome Hearts Cross Ring", listed="2026-12-10")]), "2026-12-10")
+    assert storage.flag_relists(listings, "2026-12-10") == 1
+    assert listings[("grailed", "1")]["status"] == "relisted"
+
+
+def test_old_csv_without_new_columns_still_loads(tmp_path):
+    path = tmp_path / "old.csv"
+    path.write_text("platform,listing_id,title,last_price,first_price,price_drops,status\n"
+                    "grailed,7,Ring,500.0,500.0,0,gone\n")
+    row = storage.load_listings(path)[("grailed", "7")]
+    assert row["check_attempts"] is None and storage.needs_check(row)
+
+
+def test_older_listing_is_never_a_relist_of_a_newer_one():
+    # Seen live: a seller has two near-identical caps; the newer one vanished.
+    # The older one (smaller ID) must not be called its repost.
+    listings = {}
+    storage.apply_results(listings, "grailed", result([
+        make_row(100, title="Chrome Hearts CH Embroidered Baseball Cap", listed="2026-12-09"),
+        make_row(200, title="Chrome Hearts CH Embroidered Baseball Cap", listed="2026-12-09"),
+    ]), "2026-12-09")
+    storage.apply_results(listings, "grailed", result(gone=["200"]), "2026-12-09")
+    assert storage.flag_relists(listings, "2026-12-09") == 0
+    assert listings[("grailed", "200")]["status"] == "gone"

@@ -10,7 +10,7 @@ Think of it as an auction house flipper tool, but for Chrome Hearts.
 
 ## What it will do
 
-1. **Collect.** Pull Chrome Hearts listings from each marketplace on a schedule, save them, and notice when they disappear. True sold prices where a platform shows them publicly (see [What we can and can't see](#what-we-can-and-cant-see)).
+1. **Collect.** Pull Chrome Hearts listings from each marketplace on a schedule, save them, and when one disappears, find out whether it sold (and for how much) or was taken down. See [What we can and can't see](#what-we-can-and-cant-see).
 2. **Match.** Work out which product each listing is ("CH cross pendant vintage 925" and "chrome hearts small cross" are the same item).
 3. **Analyze.** For each product: average listed price, average sold price, sales per month, days to sell. Rank the **top 25 movers**, the pieces that sell fast and often.
 4. **Hunt.** Flag new listings of top movers priced under their average sold price, with a suggested offer that leaves a 25–30% return after fees.
@@ -59,40 +59,52 @@ Every collector saves listings in the same shape, whatever the platform, in `dat
 | `size` | `one size` | |
 | `condition` | `gently_used` | |
 | `seller_id` | `999001` | used to spot relists |
-| `last_price` | `640.00` | latest asking price (USD); for a gone listing, its final asking price |
-| `first_price` | `700.00` | earliest known asking price, never overwritten |
-| `price_drops` | `1` | times the price went down |
-| `status` | `active` / `gone` / `relisted` | see below |
+| `last_price` | `1139.00` | latest asking price (USD); for a finished listing, its final asking price |
+| `first_price` | `1200.00` | earliest known asking price, never overwritten |
+| `price_drops` | `1` | times the asking price went down |
+| `status` | `active` / `sold` / `removed` / `relisted` / `gone` | see below |
+| `sold_price` | `880.00` | **real** sale price from the platform; only when sold |
+| `sold_shipping_price` | `75.00` | shipping the buyer paid on top (Grailed's sold price excludes it) |
+| `sold_at` | `2025-06-30` | the platform's sale date |
 | `listed_at` | `2026-12-01` | when the seller posted it |
-| `gone_at` | `2026-12-09` | when we noticed it disappear |
+| `gone_at` | `2026-12-09` | when we noticed it leave the active listings |
+| `checked_at` / `check_attempts` | date / `1` | when we confirmed sold or removed, and how many tries it took |
 | `first_seen` / `last_seen` | dates | when our collector saw it |
 | `photo_url` | `https://...` | first photo |
 | `likely_relist_of` | `48100021` | if this looks like a repost of an older listing |
 | `product_id` | `pendant/small-cross` | filled in later by `match.py` |
 
-**Status:** `active` = up for sale at the last check. `gone` = disappeared, which means sold *or* taken down (we can't tell which on Grailed). `relisted` = disappeared, but the same seller posted a near-identical listing within 7 days, so it's almost certainly not a sale and shouldn't count as one.
+**Status:**
+- `active`: up for sale at the last check.
+- `sold`: sold, with the platform's real sold price and date.
+- `removed`: taken down without selling (deleted, expired, hidden, refunded, or no longer exists).
+- `relisted`: taken down and posted again as a new listing, so not a sale. Grailed's own repost link, or the same seller posting a near-identical title within 7 days.
+- `gone`: left the active listings, but the sold/removed check hasn't worked yet. Retried each run, up to 3 times.
+
+`last_price` next to `sold_price` shows how far under asking things really sell. In the first example we checked, a piece asking $1,139 sold for $880, 23% under.
 
 Other files in `data/`:
 - `price_changes.csv`: one row per price change (date, old price, new price).
-- `run_log.csv`: one row per run: listings seen, new, gone, relisted, requests made, errors, and any category that hit the page limit.
+- `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, failed checks, requests made, errors, and any category that hit the page limit.
 - `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes.
 
 ## What we can and can't see
 
-**Grailed (checked December 2026).** Grailed's site gets listings from a hosted search service (Algolia). Our collector uses the same public search, logged out, with no browser.
-- ✅ Active listings, with price history (Grailed keeps a listing's earlier prices).
-- ❌ Sold listings: Grailed only shows them to logged-in users, and we don't log in (see ground rules).
-- ❌ Listing pages: they sit behind a bot check, which we don't try to get around.
+**Grailed (checked December 2026).** Logged out, plain requests, no browser.
+- ✅ **Active listings, with price history:** through the same public search (Algolia) Grailed's website uses. Grailed keeps a listing's earlier prices.
+- ✅ **Whether a disappeared listing sold, for how much and when:** each listing's public record at `grailed.com/api/listings/<id>`. That's the same data its listing page shows when logged out. Checked once per disappeared listing, from both a laptop and GitHub Actions.
+- ❌ **Browsing all sold listings:** the search's sold-listings index needs a login, so we only learn about sales of listings we were already tracking.
+- ❌ **Listing web pages:** they sit behind a bot check. We don't need them, and we don't try to get around it.
 
-So on Grailed, **"gone" + "last price" is a stand-in for "sold" + "sold price"**. It overcounts sales (some sellers just delete) and overstates prices (buyers often pay less than asking through offers). Relist flags cut the overcount. True sold prices come in Phase 5 from eBay's sold listings.
+From each listing record we keep only market fields: sold or not, prices, dates, and the removed/relist flags. The record also contains buyer and payment details, which are never saved.
 
 ## Roadmap
 
-- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, women's jewelry, hats), checks every tracked listing each day, and records when it goes, with its last price, price history and relist flags. *Start ASAP so data builds up.*
+- [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, women's jewelry, hats), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted. *Start ASAP so data builds up.*
 - [ ] **Phase 2: Catalog + matching.** About 50 products to start (rings, pendants, hats), AI matching, spot-check accuracy.
 - [ ] **Phase 3: Analysis + dashboard.** Average listed vs. sold, sell-through, days to sell, top 25 movers.
 - [ ] **Phase 4: Deal alerts.** Underpriced top movers → Discord with suggested offer.
-- [ ] **Phase 5: More platforms.** eBay (including its sold listings, our source of true sold prices), then others (Japanese marketplaces later).
+- [ ] **Phase 5: More platforms.** eBay (including its sold listings), then others (Japanese marketplaces later).
 
 ## Offer math
 
@@ -105,11 +117,11 @@ Example: a piece averages $800 sold, ~13% Grailed fees, $15 shipping → keep ~$
 
 "Return" here means profit as a share of what you **pay**, not of the sale price.
 
-Until Phase 5 brings true sold prices, "avg sold price" from Grailed means the average **last asking price of gone listings** (not counting relists). That runs high, so treat offers from it as a ceiling.
+"Avg sold price" uses real `sold_price` values only (status `sold`), not asking prices. On Grailed it excludes the buyer's shipping.
 
 ## Ground rules
 
-- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (one run a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run is about 5–30 requests, 3 seconds apart.
+- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (one run a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run is about 5–30 search requests, plus one request per listing that disappeared that day (at most 300), all 3 seconds apart.
 - **Suggestions only.** The tool never sends offers or messages by itself. A person decides.
 - **Underpriced can mean fake.** Listings far below market get flagged for an authenticity check, not called a deal.
 - **No secrets in the code.** Webhook links and any keys go in GitHub repository secrets.
@@ -131,7 +143,7 @@ python3 -m venv .venv
 
 **Add a category** (e.g. hoodies): uncomment its line in `GRAILED_CATEGORIES` in `config.py`.
 
-**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, or a category hitting its page limit.
+**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, a category hitting its page limit, most sold/removed checks failing, or checks piling up past the per-run limit.
 
 **Busy days:** Grailed's search returns at most 1,000 results per query, and one bulk seller can post close to that in a day. The collector reads newest-first and, when a query runs out, starts a new one for listings posted before the oldest it just got, until it reaches listings we already have. It stops at `MAX_PAGES_PER_CATEGORY` (30 pages = 3,000 listings) per category per run and warns if it gets there.
 
@@ -144,6 +156,7 @@ collectors/grailed.py  Grailed collector
 storage.py             data files: merge, de-dupe, price history, relist detection
 alerts.py              Discord messages
 scripts/explore_grailed.py   one-off script used to check how Grailed serves data
+scripts/probe_listing_page.py  one-off check: can a plain request read a listing's sold data?
 tests/                 tests (pytest)
 .github/workflows/collect.yml  the daily GitHub Actions run
 ```

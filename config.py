@@ -31,6 +31,11 @@ PAGE_SIZE = 100  # listings per search page
 MAX_PAGES_PER_CATEGORY = 30
 LOOKUP_BATCH = 1000  # listings checked per "is it still up?" request (Grailed's search allows 1000)
 
+# When a listing disappears, we look it up once on Grailed's public listing
+# address to see if it sold (and for how much) or was removed.
+MAX_SOLD_CHECKS_PER_RUN = 300  # one request each; extras wait for the next run
+MAX_CHECK_ATTEMPTS = 3  # give up on a listing after this many failed checks
+
 # ---------------------------------------------------------------------------
 # Relist detection: a listing that goes away and comes back as a "new" one
 # from the same seller isn't a sale.

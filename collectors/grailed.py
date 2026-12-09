@@ -11,18 +11,21 @@ WHAT ONE RUN DOES
 1. New listings: for each category in config.py, search Chrome Hearts
    listings newest-first, page by page, and stop once a page holds nothing new.
 2. Still up? Every listing we saved as active is looked up by ID (up to 1,000
-   per request). If Grailed no longer returns it, the listing is "gone".
+   per request). If the search no longer returns it, the listing is "gone".
+3. Sold or removed? Each gone listing is looked up once on Grailed's public
+   listing address (grailed.com/api/listings/<id>, the same data the listing
+   page shows logged out). That tells us if it sold, for how much and when,
+   or if the seller removed it.
 
-WHAT WE CAN'T SEE
-Grailed only shows sold listings to logged-in users, and listing pages are
-behind a bot check. So we can't tell a sale from a seller deleting their
-listing. Every disappearance is recorded as "gone", with the last asking
-price we saw. See the README for why.
+WHAT WE DON'T DO
+The search's sold-listings index needs a login, and listing web pages sit
+behind a bot check. We use neither: no login, and nothing that gets around a
+check. If the listing address ever starts blocking us, checks fail, listings
+stay "gone", and Discord gets a warning.
 """
 
-import json
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 
 import requests
 
@@ -33,6 +36,17 @@ ALGOLIA_APP_ID = "MNRWEFSS2Q"
 ALGOLIA_HOST = f"https://{ALGOLIA_APP_ID.lower()}-dsn.algolia.net"
 KEYS_URL = "https://www.grailed.com/api/algolia/keys"
 ACTIVE_INDEX = "Listing_by_date_added_production"  # active listings, newest first
+LISTING_URL = "https://www.grailed.com/api/listings/{listing_id}"
+
+# The only fields we keep from a listing check. The response also holds buyer
+# and payment details (buyer ID, payment status, shipping label...), which
+# have nothing to do with market prices, so they are never saved.
+CHECK_FIELDS = [
+    "id", "title", "price", "price_drops", "created_at",
+    "sold", "sold_at", "sold_price", "sold_shipping_price", "sold_price_includes_shipping",
+    "deleted", "deleted_via_refund", "expired", "hidden",
+    "repost_id", "reposts", "last_relist_path",
+]
 HEADERS = {"User-Agent": "Mozilla/5.0 (CH Market Data personal research; one run per day)"}
 
 
@@ -105,6 +119,58 @@ class GrailedClient:
                 found[oid] = rec
         return found
 
+    def fetch_listing(self, listing_id):
+        """
+        One listing's public record. Returns (result, data):
+          ("ok", {...only CHECK_FIELDS...})
+          ("not_found", None)   Grailed says the listing doesn't exist anymore
+          ("failed", "reason")  anything else (blocked, server error...); try again next run
+        """
+        try:
+            r = self.session.get(LISTING_URL.format(listing_id=listing_id), timeout=30)
+        except requests.RequestException as e:
+            self.request_count += 1
+            self._pause()
+            return "failed", type(e).__name__
+        self.request_count += 1
+        self._pause()
+        if r.status_code == 404:
+            return "not_found", None
+        if r.status_code != 200 or "Just a moment" in r.text:
+            return "failed", f"HTTP {r.status_code}"
+        try:
+            data = r.json()["data"]
+        except (ValueError, KeyError):
+            return "failed", "unexpected response"
+        return "ok", {k: data.get(k) for k in CHECK_FIELDS}
+
+
+def classify_listing(result, data):
+    """
+    Turn a listing check into what happened to the listing:
+      sold      sold, with Grailed's real sold price and date
+      removed   taken down without selling (deleted, expired, hidden, refunded, or not found)
+      relisted  Grailed itself links it to a newer repost of the same item
+    Returns None if the check failed (we'll try again next run).
+    """
+    if result == "not_found":
+        return {"status": "removed"}
+    if result != "ok":
+        return None
+    if data.get("sold") and not data.get("deleted_via_refund"):
+        return {
+            "status": "sold",
+            "sold_price": float(data["sold_price"]) if data.get("sold_price") is not None else None,
+            "sold_at": (data.get("sold_at") or "")[:10],
+            # Grailed's sold price usually excludes shipping (sold_price_includes_shipping = false);
+            # the buyer's shipping is saved separately so the two never get mixed up.
+            "sold_shipping_price": float(data["sold_shipping_price"]) if data.get("sold_shipping_price") is not None else None,
+        }
+    # Not sold. Grailed's own repost links mean the seller put it up again as a new listing.
+    if data.get("reposts") or data.get("last_relist_path"):
+        return {"status": "relisted"}
+    return {"status": "removed"}
+
 
 # ---------------------------------------------------------------------------
 # Converting Grailed's format into ours
@@ -150,15 +216,18 @@ def to_row(hit, category):
 # One full run
 # ---------------------------------------------------------------------------
 
-def collect(known_ids, active_ids, client=None):
+def collect(known_ids, active_ids, unchecked_gone_ids=(), client=None):
     """
-    known_ids:  every Grailed listing ID we've ever saved (to know when to stop paging)
-    active_ids: the ones still marked active (to check if they're gone)
+    known_ids:          every Grailed listing ID we've ever saved (to know when to stop paging)
+    active_ids:         the ones still marked active (to check if they're gone)
+    unchecked_gone_ids: gone listings from earlier runs whose sold/removed check hasn't worked yet
 
     Returns a dict:
       rows      - full rows for listings found in today's searches
       updates   - {listing_id: {"last_price": ...}} for tracked listings still up
-      gone_ids  - tracked listings Grailed no longer returns
+      gone_ids  - tracked listings the search no longer returns
+      checks    - {listing_id: outcome} from the sold/removed check; outcome is
+                  {"status": "sold", "sold_price": ...} etc., or None if the check failed
       raw       - untouched Grailed responses, for the daily backup
       counts    - numbers for the run log and health check
     """
@@ -182,17 +251,35 @@ def collect(known_ids, active_ids, client=None):
         else:
             updates[oid] = {"last_price": float(rec["price"])}
 
+    # Step 3: sold or removed? One request per gone listing: today's first,
+    # then older ones still waiting, up to MAX_SOLD_CHECKS_PER_RUN.
+    queue = list(dict.fromkeys([str(i) for i in gone_ids] + [str(i) for i in unchecked_gone_ids]))
+    queue = [i for i in queue if i not in rows]  # back in today's search = not gone after all
+    checks, raw_checks = {}, {}
+    for listing_id in queue[:config.MAX_SOLD_CHECKS_PER_RUN]:
+        result, data = client.fetch_listing(listing_id)
+        raw_checks[listing_id] = {"result": result, "data": data}
+        checks[listing_id] = classify_listing(result, data)
+    outcomes = [o["status"] if o else "failed" for o in checks.values()]
+
     new_count = sum(1 for i in rows if i not in known_ids)
     return {
         "rows": list(rows.values()),
         "updates": updates,
         "gone_ids": gone_ids,
-        "raw": {"fetched_at": datetime.utcnow().isoformat() + "Z", "search": raw_search, "lookups": looked_up},
+        "checks": checks,
+        "raw": {"fetched_at": datetime.now(timezone.utc).isoformat(), "search": raw_search,
+                "lookups": looked_up, "checks": raw_checks},
         "counts": {
             "seen_in_search": len(rows),
             "new": new_count,
             "still_active": len(updates) + len(rows),
             "gone": len(gone_ids),
+            "checked": len(checks),
+            "sold": outcomes.count("sold"),
+            "removed": outcomes.count("removed"),
+            "check_failed": outcomes.count("failed"),
+            "check_backlog": max(0, len(queue) - config.MAX_SOLD_CHECKS_PER_RUN),
             "requests": client.request_count,
             "capped": " ".join(capped),  # categories that hit MAX_PAGES_PER_CATEGORY
         },

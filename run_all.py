@@ -6,7 +6,7 @@ HOW TO RUN
     .venv/bin/python run_all.py
 
 To add a platform later (e.g. eBay in Phase 5), write collectors/ebay.py with
-the same `collect(known_ids, active_ids)` function and add it to COLLECTORS.
+the same `collect(known_ids, active_ids, unchecked_gone_ids)` function and add it to COLLECTORS.
 """
 
 import sys
@@ -48,6 +48,13 @@ def health_warnings(platform, counts, history):
     checked = counts.get("still_active", 0) + counts.get("gone", 0)
     if checked >= 50 and counts.get("gone", 0) > checked * 0.5:
         warnings.append(f"{platform}: {counts['gone']} of {checked} tracked listings disappeared today")
+    # Most sold/removed checks failing usually means the listing address started blocking us.
+    tried, failed = counts.get("checked", 0), counts.get("check_failed", 0)
+    if tried >= 5 and failed > tried * 0.5:
+        warnings.append(f"{platform}: {failed} of {tried} sold/removed checks failed; listings stay 'gone' until a check works")
+    if counts.get("check_backlog"):
+        warnings.append(f"{platform}: {counts['check_backlog']} gone listings are waiting for a sold/removed check "
+                        f"(MAX_SOLD_CHECKS_PER_RUN in config.py); they carry over to the next run")
     return warnings
 
 
@@ -60,13 +67,16 @@ def main():
     for platform, collect in COLLECTORS.items():
         known = [lid for (p, lid) in listings if p == platform]
         active = [lid for (p, lid), row in listings.items() if p == platform and row["status"] == "active"]
+        unchecked = [lid for (p, lid), row in listings.items() if p == platform and storage.needs_check(row)]
         log = {"date": today, "platform": platform}
         try:
-            result = collect(known, active)
+            result = collect(known, active, unchecked)
             storage.save_raw(platform, today, result["raw"])  # backup first, before any converting
             changes = storage.apply_results(listings, platform, result, today)
             storage.append_rows("price_changes.csv", storage.PRICE_CHANGE_COLUMNS, changes)
-            relisted = storage.flag_relists(listings, today)
+            # Relists: ones Grailed itself linked, plus our same-seller/similar-title check.
+            relisted_by_grailed = sum(1 for o in result.get("checks", {}).values() if o and o["status"] == "relisted")
+            relisted = relisted_by_grailed + storage.flag_relists(listings, today)
             counts = {**result["counts"], "relisted": relisted}
             log.update(counts)
             print(f"{platform}: {counts}, price changes: {len(changes)}")

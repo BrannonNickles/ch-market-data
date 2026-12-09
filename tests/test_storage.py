@@ -126,3 +126,11 @@ def test_raw_backup_round_trip():
     path = storage.save_raw("grailed", "2026-12-09", payload)
     assert path.name == "2026-12-09.json.gz"
     assert storage.load_raw(path) == payload
+
+
+def test_run_log_gets_new_column_without_losing_old_rows():
+    storage.append_rows("run_log.csv", ["date", "new"], [{"date": "2026-12-09", "new": 5}])
+    storage.append_rows("run_log.csv", ["date", "new", "capped"], [{"date": "2026-12-10", "new": 7, "capped": "hats"}])
+    log = storage.read_run_log()
+    assert log == [{"date": "2026-12-09", "new": "5", "capped": ""},
+                   {"date": "2026-12-10", "new": "7", "capped": "hats"}]

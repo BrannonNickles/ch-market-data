@@ -35,7 +35,7 @@ LISTING_COLUMNS = [
     "likely_relist_of", "product_id",
 ]
 PRICE_CHANGE_COLUMNS = ["platform", "listing_id", "date", "old_price", "new_price"]
-RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests", "error"]
+RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests", "error", "capped"]
 
 NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int}
 
@@ -78,6 +78,17 @@ def append_rows(name, columns, rows):
     path = data_path(name)
     path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not path.exists()
+    if not is_new:
+        # If we've added a column since the file was made, rewrite it with the
+        # new header first (old rows get a blank in the new column).
+        with path.open(newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            old_columns, old_rows = reader.fieldnames, list(reader)
+        if old_columns != columns:
+            with path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
+                writer.writeheader()
+                writer.writerows(old_rows)
     with path.open("a", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=columns, extrasaction="ignore")
         if is_new:

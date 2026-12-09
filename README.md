@@ -74,7 +74,7 @@ Every collector saves listings in the same shape, whatever the platform, in `dat
 
 Other files in `data/`:
 - `price_changes.csv`: one row per price change (date, old price, new price).
-- `run_log.csv`: one row per run: listings seen, new, gone, relisted, requests made, errors.
+- `run_log.csv`: one row per run: listings seen, new, gone, relisted, requests made, errors, and any category that hit the page limit.
 - `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes.
 
 ## What we can and can't see
@@ -131,7 +131,9 @@ python3 -m venv .venv
 
 **Add a category** (e.g. hoodies): uncomment its line in `GRAILED_CATEGORIES` in `config.py`.
 
-**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, or more than half of tracked listings vanishing at once.
+**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, or a category hitting its page limit.
+
+**Busy days:** Grailed's search returns at most 1,000 results per query, and one bulk seller can post close to that in a day. The collector reads newest-first and, when a query runs out, starts a new one for listings posted before the oldest it just got, until it reaches listings we already have. It stops at `MAX_PAGES_PER_CATEGORY` (30 pages = 3,000 listings) per category per run and warns if it gets there.
 
 ## Project layout
 

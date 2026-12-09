@@ -74,9 +74,14 @@ class GrailedClient:
         r.raise_for_status()
         return r.json()
 
-    def search_page(self, category_filter, page):
-        """One page of Chrome Hearts listings in one category, newest first."""
+    def search_page(self, category_filter, page, before_ts=None):
+        """
+        One page of Chrome Hearts listings in one category, newest first.
+        before_ts: only listings posted before this moment (Unix timestamp).
+        """
         filters = f"designers.id:{config.GRAILED_DESIGNER_ID} AND {category_filter}"
+        if before_ts is not None:
+            filters += f" AND created_at_i < {before_ts}"
         params = f"query=&hitsPerPage={config.PAGE_SIZE}&page={page}&filters={requests.utils.quote(filters)}"
         return self._algolia_post(f"/1/indexes/{ACTIVE_INDEX}/query", {"params": params})
 
@@ -159,23 +164,13 @@ def collect(known_ids, active_ids, client=None):
     """
     client = client or GrailedClient()
     known_ids = {str(i) for i in known_ids}
-    rows, raw_search = {}, []
+    rows, raw_search, capped = {}, [], []
 
     # Step 1: new listings, newest first, per category.
     for category, category_filter in config.GRAILED_CATEGORIES.items():
-        for page in range(config.MAX_PAGES):
-            res = client.search_page(category_filter, page)
-            raw_search.append({"category": category, "page": page, "response": res})
-            hits = res.get("hits", [])
-            new_on_page = 0
-            for hit in hits:
-                row = to_row(hit, category)
-                rows[row["listing_id"]] = row
-                if row["listing_id"] not in known_ids:
-                    new_on_page += 1
-            # Stop when we've reached listings we already have, or run out of pages.
-            if new_on_page == 0 or page + 1 >= res.get("nbPages", 0):
-                break
+        reached_known = fetch_new_for_category(client, category, category_filter, known_ids, rows, raw_search)
+        if not reached_known:
+            capped.append(category)
 
     # Step 2: is every tracked active listing still up? (Skip ones we just saw.)
     to_check = [i for i in active_ids if str(i) not in rows]
@@ -199,5 +194,52 @@ def collect(known_ids, active_ids, client=None):
             "still_active": len(updates) + len(rows),
             "gone": len(gone_ids),
             "requests": client.request_count,
+            "capped": " ".join(capped),  # categories that hit MAX_PAGES_PER_CATEGORY
         },
     }
+
+
+def fetch_new_for_category(client, category, category_filter, known_ids, rows, raw_search):
+    """
+    Read one category newest-first until we reach listings we already have.
+
+    Grailed's search only goes 10 pages (1,000 listings) deep per query. If all
+    10 pages are new, we start a fresh query for listings posted *before* the
+    oldest one we just got, and keep going. Think of it as flipping back
+    through the feed in chunks.
+
+    Adds rows into `rows`. Returns True if we reached known listings (or the
+    end of the feed), False if we stopped at MAX_PAGES_PER_CATEGORY.
+    """
+    before_ts = None  # None = start from the newest listing
+    pages_used = 0
+    while pages_used < config.MAX_PAGES_PER_CATEGORY:
+        oldest_ts = None
+        for page in range(10):  # Grailed's limit per query
+            if pages_used >= config.MAX_PAGES_PER_CATEGORY:
+                return False
+            res = client.search_page(category_filter, page, before_ts)
+            pages_used += 1
+            raw_search.append({"category": category, "page": page, "before_ts": before_ts, "response": res})
+            hits = res.get("hits", [])
+            new_on_page = 0
+            for hit in hits:
+                row = to_row(hit, category)
+                rows[row["listing_id"]] = row
+                if row["listing_id"] not in known_ids:
+                    new_on_page += 1
+                ts = hit.get("created_at_i")
+                if ts is not None:
+                    oldest_ts = ts if oldest_ts is None else min(oldest_ts, ts)
+            if new_on_page == 0 or not hits:
+                return True  # caught up with what we already have
+            if page + 1 >= res.get("nbPages", 0):
+                if page + 1 < 10:
+                    return True  # end of the feed
+                break  # used all 10 pages: move to the next time window
+        # Next window: everything posted before the oldest listing we just saw.
+        # (+1 so listings posted in that same second aren't skipped; repeats are harmless.)
+        if oldest_ts is None or (before_ts is not None and oldest_ts + 1 >= before_ts):
+            return True  # can't move further back; stop rather than loop forever
+        before_ts = oldest_ts + 1
+    return False

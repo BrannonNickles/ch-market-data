@@ -27,3 +27,9 @@ def test_mass_disappearance_warns():
     counts = {"seen_in_search": 100, "still_active": 100, "gone": 900}
     warnings = health_warnings("grailed", counts, [])
     assert any("disappeared" in w for w in warnings)
+
+
+def test_page_limit_warns():
+    counts = {"seen_in_search": 3000, "still_active": 3000, "gone": 0, "capped": "jewelry"}
+    warnings = health_warnings("grailed", counts, [])
+    assert any("page limit for jewelry" in w for w in warnings)

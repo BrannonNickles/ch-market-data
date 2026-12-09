@@ -40,6 +40,10 @@ def health_warnings(platform, counts, history):
             average = sum(past) / len(past)
             if today < average * config.LOW_COUNT_RATIO:
                 warnings.append(f"{platform}: {field} is {today}, under {config.LOW_COUNT_RATIO:.0%} of the recent average ({average:.0f})")
+    # The collector hit its page limit, so some new listings may be missing.
+    if counts.get("capped"):
+        warnings.append(f"{platform}: hit the page limit for {counts['capped']}; some new listings may be missed "
+                        f"(raise MAX_PAGES_PER_CATEGORY in config.py if this keeps happening)")
     # Lots of listings vanishing in one day usually means our lookup broke, not a sales boom.
     checked = counts.get("still_active", 0) + counts.get("gone", 0)
     if checked >= 50 and counts.get("gone", 0) > checked * 0.5:

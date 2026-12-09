@@ -24,7 +24,11 @@ GRAILED_DESIGNER_ID = "405"
 # ---------------------------------------------------------------------------
 DELAY_SECONDS = 3  # pause between every request
 PAGE_SIZE = 100  # listings per search page
-MAX_PAGES = 10  # most pages per category per run (first run fills up to this)
+# Grailed's search stops at 1,000 results (10 pages) per query. To get past that
+# on busy days, the collector moves back in time windows. This is the most
+# search pages it will use per category in one run; hitting it triggers a
+# Discord warning, since some new listings may have been missed.
+MAX_PAGES_PER_CATEGORY = 30
 LOOKUP_BATCH = 1000  # listings checked per "is it still up?" request (Grailed's search allows 1000)
 
 # ---------------------------------------------------------------------------

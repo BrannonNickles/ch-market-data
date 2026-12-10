@@ -193,6 +193,35 @@ def test_dry_run_with_no_ai_saves_nothing(capsys):
 
 
 
+def posted_record(lid, total="575.00", day="2026-12-10"):
+    return {"listing_id": str(lid), "watchlist_name": SWEATS, "total": total, "first_posted": day, "last_posted": day}
+
+
+def test_posted_records_kept_until_sold_or_removed():
+    # 2026-12-10: the daily post wiped the backlog scan's records for listings
+    # that weren't on its own list. Now only finished listings lose theirs.
+    offer_targets.write_csv(config.OFFER_TARGETS_POSTED_CSV, offer_targets.POSTED_COLUMNS, {
+        "2": posted_record(2), "3": posted_record(3), "4": posted_record(4),
+        "5": posted_record(5), "6": posted_record(6), "7": posted_record(7)})
+    listings = listings_of(
+        row(1),                                   # on today's list: posted and recorded
+        row(2, listed="2026-12-08", drops=0),     # backlog alert, too new for the list: kept
+        row(3, status="gone"),                    # gone, waiting for its sold/removed check: kept
+        row(4, status="sold"), row(5, status="removed"), row(6, status="relisted"))  # finished: dropped
+    # 7 isn't in listings at all: kept (we can't tell it's finished)
+    run(listings)
+    assert sorted(offer_targets.read_csv(config.OFFER_TARGETS_POSTED_CSV)) == ["1", "2", "3", "7"]
+
+
+def test_backlog_alert_not_reposted_when_it_joins_the_daily_list():
+    # The backlog alerted listing 1 while it was too new for the daily list.
+    offer_targets.write_csv(config.OFFER_TARGETS_POSTED_CSV, offer_targets.POSTED_COLUMNS, {"1": posted_record(1)})
+    _, sent, _ = run(listings_of(row(1, listed="2026-12-08", drops=0)))
+    assert ids(sent) == []
+    # Weeks later it's 21+ days old with a price drop, at the same total: still listed, not "new".
+    summary, sent, _ = run(listings_of(row(1, listed="2026-12-08", drops=1)), today=date(2026, 12, 30))
+    assert ids(sent) == [] and summary["still_listed"] == 1
+
 # ---------------------------------------------------------------------------
 # 🟢 Dropped into deal range
 # ---------------------------------------------------------------------------

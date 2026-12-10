@@ -30,7 +30,8 @@ ONE RUN
    The header gives the counts and "plus N still listed". Then one alert per
    listing, deal-range drops first, at most DAILY_MAX_ALERTS a day, paced for
    Discord's rate limits. A listing is recorded as posted only if its alert was
-   sent, so any over the cap (or a failed send) come the next day.
+   sent, so any over the cap (or a failed send) come the next day. Records
+   (the backlog scan's too) are kept until the listing sells or is removed.
    No deal-range drops and no offer-target changes: no post at all.
 
 Suggestions only: nothing is ever offered or sent to a seller.
@@ -235,14 +236,22 @@ def changes_since_last_post(confirmed, posted):
     return changed, unchanged
 
 
-def new_posted_state(confirmed, posted, today, sent_ids):
+def new_posted_state(confirmed, posted, today, sent_ids, listings):
     """
-    What the list holds now (listings that left it are dropped). A listing is
-    recorded at today's total only if its alert was sent. One that wasn't sent
-    (over the daily cap, or Discord failed) keeps its old record, or none, so
-    it still counts as new or dropped tomorrow.
+    The posted records to save. Every earlier record is kept (including ones
+    the backlog scan or the hourly-style alerts wrote for listings not on
+    today's list) until its listing is finished: sold, removed or relisted.
+    Dropping them sooner would let the daily post announce an already-alerted
+    listing as "new" once it qualifies for the list.
+
+    A listing on today's list is recorded at today's total only if its alert
+    was sent. One that wasn't sent (over the daily cap, or Discord failed)
+    keeps its old record, or none, so it still counts as new or dropped tomorrow.
     """
-    state = {}
+    def finished(lid):
+        row = listings.get(("grailed", lid))
+        return row is not None and row.get("status") in storage.FINAL_STATUSES
+    state = {lid: rec for lid, rec in posted.items() if not finished(lid)}
     for listing, row, _ in confirmed:
         lid = listing["listing_id"]
         before = posted.get(lid)
@@ -251,8 +260,7 @@ def new_posted_state(confirmed, posted, today, sent_ids):
             state[lid] = {"listing_id": lid, "watchlist_name": row["name"], "total": f"{total:.2f}",
                           "first_posted": (before or {}).get("first_posted") or today.isoformat(),
                           "last_posted": today.isoformat()}
-        elif before is not None:
-            state[lid] = before  # unchanged, or changed but not sent: keep the record as it was
+        # else: unchanged, or changed but not sent: the old record (if any) stays as it was
     return state
 
 
@@ -368,7 +376,7 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
         write_csv(config.WATCHLIST_MATCHES_CSV, MATCH_COLUMNS, cache)
     if save:
         write_csv(config.OFFER_TARGETS_POSTED_CSV, POSTED_COLUMNS,
-                  new_posted_state(confirmed, posted, today, sent_ids))
+                  new_posted_state(confirmed, posted, today, sent_ids, listings))
 
     summary = {"dropped_today": len(drops), "deal_drops": len(deal_drops), "stale": len(stale), "candidates": len(candidates), "asked_claude": len(cache) - asked_before,
                "confirmed": len(confirmed), "posted": len(changed), "still_listed": len(unchanged), "alerts_sent": len(sent_ids)}

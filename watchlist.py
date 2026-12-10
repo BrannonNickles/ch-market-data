@@ -30,9 +30,11 @@ Claude, this file checks it cheaply against every watchlist row:
                become "Offer target" alerts instead of "Possible deal".
 
 Passes all three: a candidate (goes to Claude to confirm).
-Passes category and price, shares at least one word with the row, but not
-enough to pass: a "near miss", printed in the run log so we can tune
-keywords. Near misses never go to Discord.
+Passes category and price, shares at least one distinctive design word with
+the row (not a generic one like "cross", "hoodie" or "ring": see
+NEAR_MISS_GENERIC_WORDS in config.py), but not enough to pass: a "near
+miss", printed in the run log so we can tune keywords. Near misses never go
+to Discord.
 
 Rows with no typical price, or marked out of collector scope, are skipped.
 """
@@ -177,11 +179,26 @@ def words_match(row, title):
     return found >= max(1, math.ceil(config.NAME_WORD_SHARE * len(row["name_words"])))
 
 
+def near_miss_text(text):
+    """Normalized text for the near-miss check: "crew neck" is a collar (crewneck), not the Neck Logo design."""
+    return re.sub(r"\bcrew neck\b", "crewneck", normalize(text))
+
+
+def distinctive(phrase):
+    """True if the word or phrase has a word that isn't generic (config.NEAR_MISS_GENERIC_WORDS) or filler."""
+    skip = config.NEAR_MISS_GENERIC_WORDS | config.NAME_FILLER_WORDS | {"crewneck"}
+    return any(w not in skip for w in near_miss_text(phrase).split())
+
+
 def shares_a_word(row, title):
-    """Does the title contain at least one of the row's name words or keyword words? (for near misses)"""
-    t = normalize(title)
+    """
+    Does the title contain at least one of the row's distinctive design words
+    (from its name or keywords)? For near misses only. Generic words like
+    "cross", "hoodie" or "ring" don't count: they'd log every cheap hoodie.
+    """
+    t = near_miss_text(title)
     words = list(row["name_words"]) + [p for group in row["keywords"] for p in group]
-    return any(phrase_in(w, t) for w in words)
+    return any(phrase_in(w, t) for w in words if distinctive(w))
 
 
 def total_price(listing):

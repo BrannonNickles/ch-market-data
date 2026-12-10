@@ -92,6 +92,20 @@ NAME_WORD_SHARE = 0.6  # its title has any one of its keywords (rows with no key
 # Words left out of name matching (they're in almost every title).
 NAME_FILLER_WORDS = {"ch", "chrome", "hearts", "silver", "the", "with", "of", "and"}
 
+# Words too common on Chrome Hearts listings to make a "near miss" on their own:
+# item types (hoodie, tee, ring...) and motifs on most pieces (cross, floral,
+# logo...). A near miss needs a shared design word that isn't here, e.g.
+# hollywood, cemetery, dagger, horseshoe, stacked, forever, neck, paper.
+NEAR_MISS_GENERIC_WORDS = {
+    # motifs and details found on most pieces
+    "cross", "floral", "logo", "patch", "box", "old", "english", "embroidered", "lettering", "letters",
+    "usa", "chest", "back", "sleeve", "sleeves", "pocket", "long", "up", "acrylic", "t",
+    # item types
+    "zip", "hoodie", "pullover", "crew", "crewneck", "sweatshirt", "sweat", "sweatpants", "pants", "joggers",
+    "tee", "shirt", "ring", "pendant", "chain", "wallet", "hat", "cap", "trucker", "baseball", "dad",
+    "beanie", "watch", "knit",
+}
+
 # "Offer target": a confirmed match priced ABOVE its price line (so not a possible
 # deal), but whose total is at or under this many times the 30%-return max total
 # (max offer + shipping). Close enough that an offer could work.

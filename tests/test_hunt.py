@@ -176,11 +176,12 @@ def test_prefilter_price_line_and_near_misses():
     assert "CH Hollywood Patch Trucker Hat" in cand["1"]
     assert "CH Hollywood Patch Trucker Hat" not in cand.get("2", [])
     assert "3" in cand
-    # 2 is too pricey for Hollywood, and "trucker" alone no longer makes it a Cemetery
-    # candidate, but it shares "trucker" with the Cemetery row: a near miss (log only).
-    # 4 is cheap for the hat rows and shares a word ("hat") without passing: a near miss.
+    # 2 is too pricey for Hollywood, but cheap enough for the FUCK Hollywood row and
+    # shares its design word "hollywood": a near miss (log only).
+    # 4 is cheap for the hat rows but shares only the generic word "hat": not logged.
     # 5 is cheap for the jewelry rows but shares no word with them: not logged at all.
-    assert [l["listing_id"] for l, _ in near] == ["2", "4"]
+    assert {l["listing_id"]: [r["name"] for r in rs] for l, rs in near} == {
+        "2": ["FUCK Hollywood USA Box Patch Trucker Hat"]}
     assert "5" not in cand
 
 
@@ -488,7 +489,7 @@ def test_full_run_alerts_once_and_remembers(capsys):
     hits = [
         hit(1, "Chrome Hearts Hollywood Trucker Hat", 250),  # candidate, Claude confirms -> alert
         hit(2, "Chrome Hearts Cemetery Trucker", 300),  # candidate, Claude says low -> dropped
-        hit(3, "Chrome Hearts Horseshoe Hat", 200),  # near miss: printed only
+        hit(3, "Chrome Hearts Fuck You Hat", 200),  # near miss ("fuck", FUCK Hollywood row): printed only
         hit(4, "Chrome Hearts Hoodie", 200, path="tops.sweatshirts_hoodies", category="tops"),  # nothing
     ]
     sent, asked = [], []
@@ -505,8 +506,8 @@ def test_full_run_alerts_once_and_remembers(capsys):
     assert sent[0]["url"] == "https://www.grailed.com/listings/1"
     assert "999001" not in json.dumps(sent)
     out = capsys.readouterr().out
-    assert "near miss: $215 | Chrome Hearts Horseshoe Hat" in out  # in the log...
-    assert all("Horseshoe" not in json.dumps(e) for e in sent)  # ...never in Discord
+    assert "near miss: $215 | Chrome Hearts Fuck You Hat" in out  # in the log...
+    assert all("Fuck You" not in json.dumps(e) for e in sent)  # ...never in Discord
     # The candidate Claude dropped is logged with title, price, row and reason, and never posted.
     assert ("  dropped: $315 | Chrome Hearts Cemetery Trucker (checked vs Cemetery Cross Patch Trucker Hat): "
             "Claude: low confidence. title and photo match") in out
@@ -539,10 +540,32 @@ def test_memory_forgets_after_a_week():
 
 def test_unrelated_cheap_listing_is_not_a_near_miss():
     rows = list(rows_by_name().values())
-    ring = listing("Chrome Hearts Scroll Band Ring", 300, category="jewelry", lid="7")  # "ring": spacer row
+    ring = listing("Chrome Hearts Scroll Band Ring", 300, category="jewelry", lid="7")  # only generic "ring"
     earring = listing("Chrome Hearts Plus Stud Earring", 300, category="jewelry", lid="8")  # shares nothing
     _, near = watchlist.prefilter([ring, earring], rows)
-    assert {l["listing_id"]: [r["name"] for r in rs] for l, rs in near} == {"7": ["6mm Spacer Ring (silver)"]}
+    assert near == []
+
+
+def test_near_miss_needs_a_distinctive_design_word():
+    rows = list(rows_by_name().values())
+    generic = [  # share only generic words (cross, logo, zip, floral, hoodie, tee, ...) with a row
+        listing("Chrome Hearts Cross Logo Zip Hoodie", 600, category="tops", lid="1"),
+        listing("Chrome Hearts Floral Tee", 200, category="tops", lid="2"),
+        listing("Chrome Hearts Cross Pendant", 250, category="jewelry", lid="3"),
+        listing("Chrome Hearts Crew Neck Sweatshirt", 400, category="tops", lid="4"),  # crew neck is a collar, not Neck Logo
+    ]
+    _, near = watchlist.prefilter(generic, rows)
+    assert near == []
+    design = listing("Chrome Hearts Baby Ring", 250, category="jewelry", lid="5")  # "baby": Baby Fat's design word
+    _, near = watchlist.prefilter([design], rows)
+    assert [r["name"] for _, rs in near for r in rs] == ["Baby Fat Pendant"]
+
+
+def test_distinctive_words():
+    assert watchlist.distinctive("hollywood") and watchlist.distinctive("neck logo")
+    assert not watchlist.distinctive("cross") and not watchlist.distinctive("watch cap")
+    assert not watchlist.distinctive("ch cap")  # filler + generic
+    assert not watchlist.distinctive("crew neck")
 
 
 def test_drop_reasons():

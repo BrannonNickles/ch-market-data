@@ -126,7 +126,7 @@ def fetch_newest(client, since_ts):
 # Step 4: the alert
 # ---------------------------------------------------------------------------
 
-def build_alert(listing, row, match):
+def build_alert(listing, row, match, ratio=None):
     """
     The Discord message for one match. Built only from this one listing's
     public details and our own numbers (never seller details, never files).
@@ -136,11 +136,14 @@ def build_alert(listing, row, match):
       "🎯 Offer target"        above the price line but within OFFER_TARGET_RATIO_HOURLY
                                of the 30% max total: worth an offer, not a steal (blue)
       "⚠️ Check authenticity"  at or under AUTH_CHECK_RATIO of typical: could be fake (orange)
+    ratio: the offer-target ratio to use (default the hourly one; the backlog
+    scan passes the daily one for listings that have sat 21+ days).
     """
+    target_ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
     total = watchlist.total_price(listing)
     ratio = total / row["typical"]
     check_auth = ratio <= config.AUTH_CHECK_RATIO
-    tier = watchlist.price_tier(total, row, config.OFFER_TARGET_RATIO_HOURLY)
+    tier = watchlist.price_tier(total, row, target_ratio)
     if check_auth:
         label, color = "⚠️ Check authenticity", AUTH_COLOR
     elif tier == "offer target":
@@ -166,7 +169,7 @@ def build_alert(listing, row, match):
     extra = [{"name": "Price line", "value": f"${watchlist.price_line(row):,.0f}", "inline": True}]
     if tier == "offer target":
         extra.append({"name": "Offer-target line",
-                      "value": f"${watchlist.offer_target_line(row, config.OFFER_TARGET_RATIO_HOURLY):,.0f}", "inline": True})
+                      "value": f"${watchlist.offer_target_line(row, target_ratio):,.0f}", "inline": True})
     if row.get("usual_low") is not None and row.get("usual_high") is not None:
         extra.insert(0, {"name": "Usually sells", "value": f"${row['usual_low']:,.0f} – ${row['usual_high']:,.0f}", "inline": True})
     fields[3:3] = extra

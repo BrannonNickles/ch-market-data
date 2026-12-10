@@ -1,7 +1,9 @@
 # ONE-TIME backlog scan: watchlist listings from before the hourly hunter
 # started, priced in the possible-deal or offer-target range. Reads
 # data/listings.csv only (no Grailed requests), asks Claude about listings it
-# hasn't seen, posts one summary to #ch-deals, and saves what it posted so the
+# hasn't seen, posts a short header then one full alert per listing (to the
+# BACKLOG_WEBHOOK_URL channel, or #ch-deals if that secret isn't set, paced for
+# Discord's rate limits), and saves what it posted so the
 # daily post doesn't repeat it. Run it by hand, after the daily collect.
 name: Backlog scan (one-time)
 
@@ -18,7 +20,7 @@ concurrency:
 jobs:
   backlog:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20 # ~2.5 s between alerts
     steps:
       - name: Get the code
         uses: actions/checkout@v4
@@ -35,6 +37,7 @@ jobs:
       - name: Backlog scan
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          BACKLOG_WEBHOOK_URL: ${{ secrets.BACKLOG_WEBHOOK_URL }} # empty if not set: falls back to deals
           DEALS_WEBHOOK_URL: ${{ secrets.DEALS_WEBHOOK_URL }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }} # errors only
         run: python backlog.py

@@ -72,21 +72,48 @@ def test_ratio_depends_on_days_listed():
     assert summary["by_tier"] == {"offer target": 1}
 
 
-def test_sections_and_warning_line():
+def test_header_then_one_full_alert_each_in_order():
     r = sweats()
-    deal = row(1, watchlist.price_line(r) - 15)
+    line = watchlist.price_line(r)
+    deal_close = row(1, line - 15)                      # just under the price line
+    deal_far = row(4, line - 115)                       # further under: posted first among deals
     auth = row(2, config.AUTH_CHECK_RATIO * r["typical"] - 15)
     target = row(3, watchlist.offer_target_line(r, config.OFFER_TARGET_RATIO_HOURLY) - 15)
-    _, sent, _ = run(listings_of(deal, auth, target))
-    assert len(sent) == 1
-    msg = sent[0]
-    assert msg["content"].startswith("**Backlog listings have sat unsold. Check authenticity and condition carefully.**")
-    assert "1 check authenticity · 1 possible deals · 1 offer targets" in msg["content"]
-    titles = [e["title"] for e in msg["embeds"]]
-    assert titles == ["⚠️ Check authenticity (very underpriced)", "🟢 Possible deals", "🎯 Offer targets"]
-    assert "listings/2" in msg["embeds"][0]["description"]
-    assert "listings/1" in msg["embeds"][1]["description"]
-    assert "listings/3" in msg["embeds"][2]["description"]
+    _, sent, _ = run(listings_of(deal_close, auth, target, deal_far))
+    head, *alerts = sent
+    assert "Backlog listings have sat unsold. Check authenticity and condition carefully." in head["content"]
+    assert "1 check authenticity · 2 possible deals · 1 offer targets" in head["content"]
+    assert [a["embeds"][0]["url"].rsplit("/", 1)[1] for a in alerts] == ["2", "4", "1", "3"]
+    titles = [a["embeds"][0]["title"] for a in alerts]
+    assert titles[0].startswith("⚠️ Check authenticity")
+    assert titles[1].startswith("Possible deal") and titles[3].startswith("🎯 Offer target")
+    e = alerts[1]["embeds"][0]
+    assert e["image"]["url"].endswith("/4")  # photo
+    names = [f["name"] for f in e["fields"]]
+    assert {"Suggested max offer", "Match", "Price line", "Listed"} <= set(names)
+
+
+def test_old_listing_alert_uses_daily_ratio():
+    total = between_ratios()
+    old = row(2, total - 15, listed="2026-11-01")
+    _, sent, _ = run(listings_of(old))
+    e = sent[1]["embeds"][0]
+    assert e["title"].startswith("🎯 Offer target")
+    line = next(f["value"] for f in e["fields"] if f["name"] == "Offer-target line")
+    assert line == f"${watchlist.offer_target_line(sweats(), config.OFFER_TARGET_RATIO_DAILY):,.0f}"
+
+
+def test_failed_send_is_not_recorded_as_posted():
+    r = sweats()
+    sent = []
+
+    def flaky(payload):
+        sent.append(payload)
+        return "embeds" not in payload or not payload["embeds"][0]["url"].endswith("/1")
+
+    backlog.run(listings=listings_of(row(1, watchlist.price_line(r) - 15), row(2, watchlist.price_line(r) - 20)),
+                match_fn=FakeClaude(), send_fn=flaky, today=TODAY)
+    assert set(offer_targets.read_csv(config.OFFER_TARGETS_POSTED_CSV)) == {"2"}
 
 
 def test_skips_already_posted_and_saves_what_it_posted():
@@ -113,21 +140,42 @@ def test_claude_says_no_match():
 def test_dry_run_saves_nothing():
     r = sweats()
     _, sent, _ = run(listings_of(row(1, watchlist.price_line(r) - 15)), save=False)
-    assert len(sent) == 1
+    assert len(sent) == 2  # header + one alert
     assert not (Path(config.DATA_DIR) / config.OFFER_TARGETS_POSTED_CSV).exists()
 
 
-def test_long_post_splits_into_parts_within_discord_limits():
-    r = sweats()
-    many = [row(i, watchlist.price_line(r) - 15 - i / 10, title="Chrome Hearts Horseshoe Logo Sweatpants " + "x" * 30)
-            for i in range(1, 61)]
-    _, sent, _ = run(listings_of(*many))
-    assert len(sent) > 1
-    assert sent[1]["content"].startswith("Backlog scan (part 2 of")
-    shown = sum(e["description"].count("grailed.com/listings/") for m in sent for e in m["embeds"])
-    assert shown == 60  # nothing left out
-    for m in sent:
-        assert len(m["embeds"]) <= 10
-        assert sum(len(e["title"]) + len(e["description"]) + len(e.get("footer", {}).get("text", ""))
-                   for e in m["embeds"]) <= 6000
-        assert all(len(e["description"]) <= 4096 and len(e["title"]) <= 256 for e in m["embeds"])
+def test_webhook_falls_back_to_deals(monkeypatch):
+    import alerts
+    monkeypatch.delenv("BACKLOG_WEBHOOK_URL", raising=False)
+    monkeypatch.setenv("DEALS_WEBHOOK_URL", "https://deals.example")
+    assert alerts.backlog_webhook() == "https://deals.example"
+    monkeypatch.setenv("BACKLOG_WEBHOOK_URL", "https://backlog.example")
+    assert alerts.backlog_webhook() == "https://backlog.example"
+
+
+class Resp:
+    def __init__(self, status=204, headers=None, body=None):
+        self.status_code, self.headers, self.body = status, headers or {}, body or {}
+        self.ok = status < 400
+
+    def json(self):
+        return self.body
+
+
+def test_pacing_waits_on_429_and_when_bucket_is_empty():
+    import alerts
+    answers = [Resp(429, body={"retry_after": 1.2}),
+               Resp(204, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "1.5"})]
+    waits = []
+    ok = alerts.post_paced("https://x", {"content": "hi"}, sleep=waits.append, post=lambda *a, **k: answers.pop(0))
+    assert ok
+    assert waits == [1.2 + 0.5, 1.5 + 0.5, alerts.POST_GAP_SECONDS]
+
+
+def test_pacing_gives_up_after_repeated_429s():
+    import alerts
+    waits = []
+    ok = alerts.post_paced("https://x", {"content": "hi"}, sleep=waits.append,
+                           post=lambda *a, **k: Resp(429, body={"retry_after": 1}))
+    assert not ok
+    assert len(waits) == alerts.MAX_RATE_LIMIT_RETRIES + 1

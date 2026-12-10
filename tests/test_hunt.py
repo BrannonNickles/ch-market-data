@@ -629,4 +629,21 @@ def test_horseshoe_needs_the_rows_item_word():
     # ...but only its own: a horseshoe zip-up isn't a near miss for the sweatpants row.
     assert not watchlist.shares_a_word(sweats, "Chrome Hearts Horseshoe Zip Up")
     # Other design words are unaffected.
-    assert watchlist.shares_a_word(rows["Vertical Logo Old English Sleeve Zip Hoodie"], "Chrome Hearts Vertical Logo Tee")
+    assert watchlist.shares_a_word(rows["Baby Fat Pendant"], "Chrome Hearts Baby Ring")
+
+
+def test_vertical_needs_zip_or_hoodie():
+    vertical = rows_by_name()["Vertical Logo Old English Sleeve Zip Hoodie"]
+    for title in ("Chrome Hearts Vertical Logo Tee", "Chrome Hearts Womens vertical logo crop top",
+                  "Chrome Hearts Kids Black Vertical Logo Sweatpants"):
+        assert not watchlist.shares_a_word(vertical, title)
+    assert watchlist.shares_a_word(vertical, "Chrome Hearts Vertical Logo Hoodie")
+    assert watchlist.shares_a_word(vertical, "Chrome Hearts Vertical Zip Up")
+
+
+def test_v_neck_is_a_collar_not_neck_logo():
+    neck = rows_by_name()["Neck Logo Old English Sleeve Pocket Long Sleeve (black)"]
+    for title in ("Chrome Hearts Scroll Cross V-Neck Black", "MATTY BOY SNOT SPIT V NECK", "Chrome Hearts Vneck tee"):
+        assert not watchlist.shares_a_word(neck, title)
+    assert watchlist.shares_a_word(neck, "Chrome Hearts neck logo tee")  # the real design word still counts
+    assert not watchlist.distinctive("v neck")

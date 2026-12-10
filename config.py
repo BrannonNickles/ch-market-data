@@ -106,12 +106,14 @@ NEAR_MISS_GENERIC_WORDS = {
     "beanie", "watch", "knit",
 }
 
-# "horseshoe" is on lots of Chrome Hearts pieces (tees, leggings, tanks...), so
-# for near misses it only counts when the title also has the row's item word.
-# Matched against the row name: the first fragment the name contains wins.
-# A horseshoe row not listed here never gets a near miss from "horseshoe".
-NEAR_MISS_ITEM_WORD_ONLY = {"horseshoe", "horse shoe"}
+# "horseshoe" and "vertical" (logo) are on lots of Chrome Hearts pieces (tees,
+# leggings, tanks, crop tops...), so for near misses they only count when the
+# title also has the row's item word. Matched against the row name: the first
+# fragment the name contains wins. A row not listed here never gets a near
+# miss from these words.
+NEAR_MISS_ITEM_WORD_ONLY = {"horseshoe", "horse shoe", "vertical"}
 NEAR_MISS_ITEM_WORDS = [
+    ("Vertical Logo", ["zip", "hoodie"]),
     ("Sweatpants", ["sweatpants", "sweat pants", "joggers"]),
     ("Crewneck", ["crewneck", "crew neck", "sweatshirt"]),
     ("Zip-Up", ["zip"]),

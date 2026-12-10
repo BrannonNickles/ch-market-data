@@ -180,13 +180,17 @@ def words_match(row, title):
 
 
 def near_miss_text(text):
-    """Normalized text for the near-miss check: "crew neck" is a collar (crewneck), not the Neck Logo design."""
-    return re.sub(r"\bcrew neck\b", "crewneck", normalize(text))
+    """
+    Normalized text for the near-miss check. "crew neck" and "v-neck" / "v neck"
+    / "vneck" are collars (crewneck, vneck), not the Neck Logo design.
+    """
+    text = re.sub(r"\bcrew neck\b", "crewneck", normalize(text))
+    return re.sub(r"\bv ?neck\b", "vneck", text)
 
 
 def distinctive(phrase):
     """True if the word or phrase has a word that isn't generic (config.NEAR_MISS_GENERIC_WORDS) or filler."""
-    skip = config.NEAR_MISS_GENERIC_WORDS | config.NAME_FILLER_WORDS | {"crewneck"}
+    skip = config.NEAR_MISS_GENERIC_WORDS | config.NAME_FILLER_WORDS | {"crewneck", "vneck"}
     return any(w not in skip for w in near_miss_text(phrase).split())
 
 
@@ -201,7 +205,7 @@ def shares_a_word(row, title):
     for w in words:
         if not distinctive(w) or not phrase_in(w, t):
             continue
-        # "horseshoe" only counts with the row's item word (sweatpants, zip...).
+        # "horseshoe" and "vertical" only count with the row's item word (sweatpants, zip...).
         if normalize(w) in config.NEAR_MISS_ITEM_WORD_ONLY:
             if not any(phrase_in(i, t) for i in item_words(row)):
                 continue
@@ -210,7 +214,7 @@ def shares_a_word(row, title):
 
 
 def item_words(row):
-    """The row's item-type words for the horseshoe rule (config.NEAR_MISS_ITEM_WORDS), or [] if none."""
+    """The row's item-type words for the horseshoe / vertical rule (config.NEAR_MISS_ITEM_WORDS), or [] if none."""
     for fragment, words in config.NEAR_MISS_ITEM_WORDS:
         if fragment.lower() in row["name"].lower():
             return words

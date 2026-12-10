@@ -100,6 +100,11 @@ class GrailedClient:
         params = f"query=&hitsPerPage={config.PAGE_SIZE}&page={page}&filters={requests.utils.quote(filters)}"
         return self._algolia_post(f"/1/indexes/{ACTIVE_INDEX}/query", {"params": params})
 
+    def search_newest(self, filters, page=0):
+        """One page of the newest listings matching an Algolia filter (used by the hourly hunter)."""
+        params = f"query=&hitsPerPage={config.PAGE_SIZE}&page={page}&filters={requests.utils.quote(filters)}"
+        return self._algolia_post(f"/1/indexes/{ACTIVE_INDEX}/query", {"params": params})
+
     def lookup(self, listing_ids):
         """
         Look listings up by ID. Returns {listing_id: small record or None}.

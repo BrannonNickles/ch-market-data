@@ -12,6 +12,26 @@ import os
 import requests
 
 
+def send_deal(embed):
+    """
+    Post one possible deal to the deals channel (DEALS_WEBHOOK_URL), as a Discord embed.
+    Only ever one listing's public details plus our numbers, never collected data files.
+    Returns True if it was sent.
+    """
+    print(f"[DEAL] {embed.get('title')} | {embed.get('url')}")
+    url = os.environ.get("DEALS_WEBHOOK_URL")
+    if not url:
+        print("  (DEALS_WEBHOOK_URL not set, so this was only printed)")
+        return False
+    try:
+        r = requests.post(url, json={"embeds": [embed]}, timeout=30)
+        r.raise_for_status()
+        return True
+    except requests.RequestException as e:
+        print(f"  could not send deal alert: {e}")
+        return False
+
+
 def send_discord(message):
     """Post a message to Discord. Returns True if it was sent."""
     print(f"[ALERT] {message}")

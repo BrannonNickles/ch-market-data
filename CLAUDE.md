@@ -17,7 +17,7 @@ Collect Chrome Hearts listings (active and sold) from resale marketplaces, match
 
 ## Rules
 
-- Keep scraping light: few, slow requests, about one run a day. Personal research only.
+- Keep scraping light: few, slow requests. The full collection runs once a day; the hourly deal hunter only reads the newest listings (~2–3 requests an hour). Personal research only.
 - The tool only suggests offers. It never sends offers or messages by itself.
 - Very underpriced listings get flagged as "check authenticity," not "deal."
 - Don't guess marketplace fees, site structure or prices. Look them up, or say what needs to be checked.

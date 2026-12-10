@@ -72,3 +72,51 @@ LOW_COUNT_LOOKBACK_RUNS = 7  # how many past runs make up "recent average"
 
 # Where data is saved.
 DATA_DIR = "data"
+
+# ---------------------------------------------------------------------------
+# Hourly deal hunter (hunt.py): watches the newest listings for watchlist pieces.
+# ---------------------------------------------------------------------------
+WATCHLIST_CSV = "watchlist.csv"
+
+# Which of our collector categories each watchlist category covers.
+# A watchlist category not listed here (e.g. eyewear) is never matched.
+WATCHLIST_CATEGORIES = {
+    "hats": ["hats"],
+    "jewelry": ["jewelry", "womens_jewelry"],
+    "clothing": ["tops", "womens_tops", "bottoms", "womens_bottoms"],
+}
+
+# Pre-filter (free, no AI). A listing goes to Claude only if:
+DEAL_MAX_RATIO = 0.80  # price + US shipping is at most 80% of the typical sold price, and
+NAME_WORD_SHARE = 0.6  # its title has 60% of the row's name words, or any one of its keywords.
+# Words left out of name matching (they're in almost every title).
+NAME_FILLER_WORDS = {"ch", "chrome", "hearts", "silver", "the", "with", "of", "and"}
+
+# Alerts at or under this share of the typical price say "Check authenticity",
+# never "deal": very cheap often means fake.
+AUTH_CHECK_RATIO = 0.40
+
+HUNT_LOOKBACK_MINUTES = 90  # first run (or after the saved state is lost): look this far back
+HUNT_OVERLAP_MINUTES = 10  # each run re-reads the last 10 minutes so nothing slips between runs
+HUNT_MAX_PAGES = 3  # at most 300 newest listings per run (~43 are posted an hour)
+HUNT_MEMORY_DAYS = 7  # remember listings already sent to Claude or alerted for this long
+NEAR_MISS_LOG_LIMIT = 50  # near misses printed per run (Actions log only, never Discord)
+HUNT_STATE_FILE = "state/hunt_state.json"  # kept between runs by GitHub's cache, never committed
+
+# Claude: cheapest model that does the job well (see CLAUDE.md).
+MATCH_MODEL = "claude-haiku-5-5"
+MATCH_CONFIDENCE_KEEP = {"high", "medium"}  # "low" and "none" are dropped
+
+# ---------------------------------------------------------------------------
+# Offer math. Grailed's seller fees, from Grailed's help pages, checked 2026-12-09:
+#   https://support.grailed.com/hc/en-us/articles/30282580172045-What-are-the-fees
+#   https://support.grailed.com/hc/en-us/articles/30299544492301-Does-Grailed-charge-a-payment-processing-fee
+# Grailed says fees can change: re-check these now and then.
+# ---------------------------------------------------------------------------
+GRAILED_COMMISSION = 0.09  # sales of $120 and up
+GRAILED_COMMISSION_UNDER_120 = 0.06  # sales under $120 ...
+GRAILED_COMMISSION_MIN = 1.99  # ... with this minimum
+GRAILED_PROCESSING_RATE = 0.0349  # US payment processing ...
+GRAILED_PROCESSING_FIXED = 0.49  # ... plus this per sale
+RESALE_SHIPPING = 15  # what we'd pay to ship it when we resell (README example value)
+TARGET_RETURNS = (0.30, 0.25)  # profit as a share of what we pay

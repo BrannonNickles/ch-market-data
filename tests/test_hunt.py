@@ -1,0 +1,297 @@
+"""
+Tests for the hourly deal hunter: pre-filter, offer math, Claude matching,
+alerts and memory. Offline: Grailed, Claude and Discord are all stand-ins,
+so these cost nothing to run.
+"""
+
+import json
+from datetime import date
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import config
+import hunt
+import matcher
+import offers
+import watchlist
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(autouse=True)
+def real_watchlist(monkeypatch):
+    # Use the real watchlist.csv, wherever pytest is run from.
+    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "watchlist.csv"))
+
+
+def rows_by_name():
+    return {r["name"]: r for r in watchlist.load_watchlist()}
+
+
+def listing(title, price, category="hats", shipping=15, lid="1", **extra):
+    return {"listing_id": lid, "url": f"https://www.grailed.com/listings/{lid}", "title": title,
+            "category": category, "size": "", "price": float(price), "shipping": float(shipping),
+            "photo_url": "https://media-assets.grailed.com/x", **extra}
+
+
+# ---------------------------------------------------------------------------
+# Watchlist and pre-filter
+# ---------------------------------------------------------------------------
+
+def test_rows_without_price_or_out_of_scope_are_skipped(tmp_path, monkeypatch):
+    csv_path = tmp_path / "w.csv"
+    csv_path.write_text(
+        "name,category,typical_sold_price,in_collector_scope,checked_on,notes,keywords\n"
+        "Priced Hat,hats,400,yes,2026-12-09,,trucker\n"
+        "No Price Hat,hats,,yes,2026-12-09,,trucker\n"
+        "Glasses,eyewear,1440,no,2026-12-09,,cox ucker\n"
+    )
+    names = [r["name"] for r in watchlist.load_watchlist(csv_path)]
+    assert names == ["Priced Hat"]
+
+
+def test_real_watchlist_loads_priced_in_scope_rows():
+    rows = rows_by_name()
+    assert "Cox Ucker Glasses" not in rows  # eyewear: not collected
+    assert rows["Baby Fat Pendant"]["typical"] == 1298
+    assert "Cross Patch Levi's Jeans (light blue)" not in rows  # price cleared: skipped
+    assert len(rows) == 11
+
+
+def test_keywords_and_name_words():
+    rows = rows_by_name()
+    beanie = rows["CH Acrylic Watch Cap"]
+    assert watchlist.words_match(beanie, "Chrome Hearts Knit Beanie Black")
+    assert watchlist.words_match(beanie, "CHROME HEARTS WATCHCAP")  # "watch cap" without the space
+    assert not watchlist.words_match(beanie, "Chrome Hearts Trucker Hat")
+
+    chain = rows["Paper Chain T-Bar Wallet Chain"]
+    assert watchlist.words_match(chain, "Chrome Hearts PaperChain Necklace 24")
+    assert watchlist.words_match(chain, "chrome hearts tbar chain")
+
+    dagger = rows["Dagger Pendant (silver)"]
+    assert watchlist.words_match(dagger, "Chrome Hearts Dagger Ring")  # Claude sorts rings out
+
+
+def test_plus_keyword_needs_all_words(tmp_path):
+    # The Levi's row is skipped (no price), so test the "+" rule on a priced copy of it.
+    csv_path = tmp_path / "w.csv"
+    csv_path.write_text(
+        "name,category,typical_sold_price,in_collector_scope,checked_on,notes,keywords\n"
+        "Cross Patch Levi's Jeans (light blue),clothing,1000,yes,2026-12-09,,levi + cross patch\n"
+    )
+    levi = watchlist.load_watchlist(csv_path)[0]
+    assert levi["keywords_only"]
+    assert watchlist.words_match(levi, "Chrome Hearts Levi's cross patch denim")
+    assert not watchlist.words_match(levi, "Chrome Hearts cross patch jeans")
+    assert not watchlist.words_match(levi, "Levi's 501 jeans")
+
+
+def test_neck_logo_row():
+    neck = rows_by_name()["Neck Logo Old English Sleeve Pocket Long Sleeve"]
+    assert watchlist.words_match(neck, "Chrome Hearts neck logo L/S tee")
+    assert not watchlist.words_match(neck, "Chrome Hearts old english long sleeve")
+
+
+def test_prefilter_price_line_and_near_misses():
+    rows = list(rows_by_name().values())
+    cheap = listing("Chrome Hearts Hollywood Trucker", 250, lid="1")  # 265 <= 0.8 * 375
+    pricey = listing("Chrome Hearts Hollywood Trucker", 300, lid="2")  # 315 > 300 for Hollywood
+    odd = listing("Chrome Hearts Horseshoe Knitted Hat", 200, lid="3")  # "knit" matches knitted
+    miss = listing("Chrome Hearts Horseshoe Hat", 200, lid="4")  # cheap, but no matching words
+    ring = listing("Chrome Hearts Hollywood Trucker", 100, category="jewelry", lid="5")  # wrong category
+
+    candidates, near = watchlist.prefilter([cheap, pricey, odd, miss, ring], rows)
+    cand = {l["listing_id"]: [r["name"] for r in rs] for l, rs in candidates}
+    assert "CH Hollywood Patch Trucker Hat" in cand["1"]
+    assert "CH Hollywood Patch Trucker Hat" not in cand.get("2", [])
+    assert "3" in cand
+    # 4 is cheap for the hat rows but names none of them; 5 is cheap for the
+    # jewelry rows but names none of them (the hat words don't count in jewelry).
+    assert [l["listing_id"] for l, _ in near] == ["4", "5"]
+    assert "5" not in cand
+
+
+# ---------------------------------------------------------------------------
+# Offer math
+# ---------------------------------------------------------------------------
+
+def test_offer_math_readme_example():
+    # $800 typical: 800 - 9% - 3.49% - $0.49 - $15 shipping = $684.59
+    assert offers.net_after_selling(800) == pytest.approx(684.59)
+    assert offers.max_offer(800, 0.30) == 526  # 684.59 / 1.3 = 526.6, rounded down
+    assert offers.max_offer(800, 0.25) == 547
+    assert offers.max_offer(800, 0.30, inbound_shipping=15) == 511
+
+
+def test_fees_under_120_use_lower_commission_with_minimum():
+    assert offers.grailed_fees(100) == pytest.approx(6 + 3.49 + 0.49)
+    assert offers.grailed_fees(20) == pytest.approx(1.99 + 0.698 + 0.49)
+
+
+# ---------------------------------------------------------------------------
+# Alerts
+# ---------------------------------------------------------------------------
+
+def match(name, confidence="high", flag=""):
+    return {"watchlist_name": name, "confidence": confidence, "reason": "title and photo match", "flag": flag}
+
+
+def test_alert_label_deal_vs_check_authenticity():
+    row = rows_by_name()["CH Hollywood Patch Trucker Hat"]
+    deal = hunt.build_alert(listing("Hollywood trucker", 250), row, match(row["name"]))
+    assert deal["title"].startswith("Possible deal")
+    fake = hunt.build_alert(listing("Hollywood trucker", 135), row, match(row["name"]))  # 150 = 40% of 375
+    assert fake["title"].startswith("⚠️ Check authenticity")
+    assert "deal" not in fake["title"].lower()
+    assert all(e["footer"]["text"] == "Suggestion only, no offer has been sent." for e in (deal, fake))
+
+
+def test_alert_never_contains_seller_details():
+    row = rows_by_name()["Dagger Pendant (silver)"]
+    l = listing("CH dagger pendant", 200, category="jewelry", seller_id="999001", seller_name="somebody")
+    text = json.dumps(hunt.build_alert(l, row, match(row["name"])))
+    assert "999001" not in text and "somebody" not in text
+
+
+def test_flag_and_notes_reach_the_alert():
+    row = rows_by_name()["Paper Chain T-Bar Wallet Chain"]
+    l = listing("paper chain necklace", 1000, category="jewelry")
+    embed = hunt.build_alert(l, row, match(row["name"], flag="18 inch chain; price varies by length"))
+    values = " ".join(f["value"] for f in embed["fields"])
+    assert "18 inch chain" in values
+    assert "price varies by length" in values
+
+
+def test_hunter_listing_has_no_seller_fields():
+    hit = json.loads((REPO / "tests/fixtures/grailed_hit.json").read_text())
+    l = hunt.to_listing(hit)
+    assert l["category"] == "jewelry"
+    assert l["shipping"] == 15
+    assert "seller_id" not in l and "user" not in l
+
+
+# ---------------------------------------------------------------------------
+# Claude matching (fake client: no API calls)
+# ---------------------------------------------------------------------------
+
+class FakeMessages:
+    def __init__(self, answer, stop_reason="end_turn"):
+        self.answer, self.stop_reason, self.calls = answer, stop_reason, []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(
+            stop_reason=self.stop_reason,
+            content=[SimpleNamespace(type="thinking"), SimpleNamespace(type="text", text=json.dumps(self.answer))],
+            usage=SimpleNamespace(input_tokens=900, output_tokens=120),
+        )
+
+
+def fake_claude(answer, stop_reason="end_turn"):
+    return SimpleNamespace(messages=FakeMessages(answer, stop_reason))
+
+
+def test_matcher_parses_answer_and_sends_notes_not_sellers():
+    rows = list(rows_by_name().values())
+    bf = rows_by_name()["Baby Fat Pendant"]
+    c1 = listing("CH baby fat pendant silver", 900, category="jewelry", lid="11", seller_id="999001")
+    c2 = listing("CH baby fat pendant 22k gold", 900, category="jewelry", lid="12")
+    client = fake_claude({"matches": [
+        {"listing_id": "11", "watchlist_name": "Baby Fat Pendant", "confidence": "high", "reason": "silver", "flag": ""},
+        {"listing_id": "12", "watchlist_name": "none", "confidence": "high", "reason": "gold version", "flag": ""},
+        {"listing_id": "99", "watchlist_name": "Baby Fat Pendant", "confidence": "high", "reason": "not asked", "flag": ""},
+    ]})
+    result = matcher.match([(c1, [bf]), (c2, [bf])], rows, client=client)
+    assert list(result) == ["11"]  # gold one rejected, unknown ID ignored
+
+    call = client.messages.calls[0]
+    assert call["model"] == "claude-haiku-5-5"
+    sent = json.dumps(call["messages"])
+    assert "silver only, gold/stone versions priced much higher" in sent  # row notes go to Claude
+    assert "999001" not in sent  # seller never does
+    assert {"type": "image", "source": {"type": "url", "url": "https://media-assets.grailed.com/x"}} in call["messages"][0]["content"]
+
+
+def test_matcher_makes_no_call_without_candidates():
+    client = fake_claude({"matches": []})
+    assert matcher.match([], list(rows_by_name().values()), client=client) == {}
+    assert client.messages.calls == []
+
+
+def test_matcher_gives_nothing_on_refusal():
+    rows = list(rows_by_name().values())
+    l = listing("CH dagger pendant", 200, category="jewelry")
+    client = fake_claude({"matches": []}, stop_reason="refusal")
+    assert matcher.match([(l, rows[:1])], rows, client=client) == {}
+
+
+# ---------------------------------------------------------------------------
+# A whole run (fake Grailed, fake Claude, fake Discord)
+# ---------------------------------------------------------------------------
+
+class FakeGrailed:
+    def __init__(self, hits):
+        self.hits, self.request_count, self.filters = hits, 0, []
+
+    def search_newest(self, filters, page=0):
+        self.request_count += 1
+        self.filters.append(filters)
+        return {"hits": self.hits, "nbPages": 1}
+
+
+def hit(lid, title, price, path="accessories.hats", category="accessories", user_id=999001):
+    return {"id": lid, "title": title, "price": price, "category": category, "category_path": path,
+            "size": "one size", "shipping": {"us": {"amount": 15, "enabled": True}},
+            "cover_photo": {"url": f"https://media-assets.grailed.com/{lid}"}, "user": {"id": user_id}}
+
+
+def test_full_run_alerts_once_and_remembers(capsys):
+    hits = [
+        hit(1, "Chrome Hearts Hollywood Trucker Hat", 250),  # candidate, Claude confirms -> alert
+        hit(2, "Chrome Hearts Cemetery Trucker", 300),  # candidate, Claude says low -> dropped
+        hit(3, "Chrome Hearts Horseshoe Hat", 200),  # near miss: printed only
+        hit(4, "Chrome Hearts Hoodie", 200, path="tops.sweatshirts_hoodies", category="tops"),  # nothing
+    ]
+    sent, asked = [], []
+
+    def fake_match(candidates, rows):
+        asked.append([l["listing_id"] for l, _ in candidates])
+        return {"1": match("CH Hollywood Patch Trucker Hat"),
+                "2": match("Cemetery Cross Patch Trucker Hat", confidence="low")}
+
+    state = {"last_run_ts": None, "handled": {}}
+    summary = hunt.run(client=FakeGrailed(hits), match_fn=fake_match, send_fn=sent.append,
+                       state=state, today=date(2026, 12, 10), now_ts=1_800_000_000)
+    assert summary["alerts"] == 1 and summary["dropped_by_ai"] == 1
+    assert sent[0]["url"] == "https://www.grailed.com/listings/1"
+    assert "999001" not in json.dumps(sent)
+    out = capsys.readouterr().out
+    assert "near miss: $215 | Chrome Hearts Horseshoe Hat" in out  # in the log...
+    assert all("Horseshoe" not in json.dumps(e) for e in sent)  # ...never in Discord
+    assert state["handled"] == {"1": "2026-12-10", "2": "2026-12-10"}
+    assert state["last_run_ts"] == 1_800_000_000
+
+    # Next run sees the same listings (overlap): nothing is re-sent or re-asked.
+    sent.clear()
+    hunt.run(client=FakeGrailed(hits), match_fn=fake_match, send_fn=sent.append,
+             state=state, today=date(2026, 12, 10), now_ts=1_800_003_600)
+    assert sent == []
+    assert asked[-1] == []
+
+
+def test_search_window_uses_last_run_minus_overlap():
+    g = FakeGrailed([])
+    state = {"last_run_ts": 1_800_000_000, "handled": {}}
+    hunt.run(client=g, match_fn=lambda c, r: {}, send_fn=lambda e: None, state=state,
+             today=date(2026, 12, 10), now_ts=1_800_003_600)
+    assert f"created_at_i > {1_800_000_000 - 600}" in g.filters[0]
+    assert "designers.id:405 AND (" in g.filters[0]
+
+
+def test_memory_forgets_after_a_week():
+    state = {"handled": {"old": "2026-12-01", "new": "2026-12-09"}}
+    hunt.forget_old(state, date(2026, 12, 10))
+    assert state["handled"] == {"new": "2026-12-09"}

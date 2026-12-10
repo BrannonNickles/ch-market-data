@@ -1,0 +1,57 @@
+# Every hour: look at the newest Grailed listings for watchlist pieces priced
+# well under their typical price, and post possible deals to Discord.
+# Light by design: about 2-3 Grailed requests and at most one Claude request per run.
+name: Hourly hunt
+
+on:
+  schedule:
+    - cron: "37 * * * *" # every hour at minute 37 (UTC; an off-the-hour minute)
+  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+
+permissions:
+  contents: read # this workflow never writes to the repository
+
+concurrency:
+  group: hunt # never two hunts at once
+  cancel-in-progress: false
+
+jobs:
+  hunt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: pip install -r requirements.txt
+
+      # The hunter's memory (last run time, listings already handled) lives in
+      # GitHub's cache, not in the repo. Each run restores the newest copy...
+      - name: Restore memory
+        uses: actions/cache/restore@v4
+        with:
+          path: state/
+          key: hunt-state-${{ github.run_id }}
+          restore-keys: hunt-state-
+
+      - name: Hunt
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEALS_WEBHOOK_URL: ${{ secrets.DEALS_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }} # errors only
+        run: python hunt.py
+
+      # ...and saves a new copy (cache entries can't be overwritten, so each run gets its own key).
+      - name: Save memory
+        if: always() && hashFiles('state/hunt_state.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: state/
+          key: hunt-state-${{ github.run_id }}

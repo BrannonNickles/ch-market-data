@@ -126,9 +126,9 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Phase 1: Grailed collector.** Daily run on GitHub Actions. Saves new active listings in the categories set in `config.py` (jewelry, hats, tops, bottoms, plus the women's versions), checks every tracked listing each day, and when one goes, records whether it sold (with the real sold price and date), was removed, or was relisted.
 
 **Phase 2: Catch deals.** These turn the collected data into money, so they come first.
-- [x] **Watchlist.** `watchlist.csv`: 13 high-volume pieces with typical sold prices from Chromepedia, plus notes.
-- [ ] **Hourly deal hunter.** Approved; build after the first clean daily run. A free keyword and price filter, then one Claude Haiku call per hour to confirm matches (row notes included, so gold Baby Fats are rejected and chain length is flagged). Possible deals go to `#ch-deals` with the listing, Chromepedia's typical price, the percent under, and max offers at 25% and 30% return. Estimated $0.15–$1.80 a month. Adds `keywords` to `watchlist.csv` and a near-miss log (Actions log only).
-- [ ] **Wallet chain category check.** Find out whether Grailed files wallet chains under accessories. If so, decide whether adding that category is worth the extra listings.
+- [x] **Watchlist.** `watchlist.csv`: 13 high-volume pieces with typical sold prices from Chromepedia, notes and title keywords. The hunter uses the 11 that have a price and are collected (Levi's cross patch jeans are skipped: price varies by patch count; Cox Ucker glasses: eyewear isn't collected).
+- [x] **Hourly deal hunter** (`hunt.py`, built 2026-12-10, secrets added). A free keyword and price filter, then one Claude Haiku call per hour to confirm matches (row notes included, so gold Baby Fats are rejected and chain length is flagged). Possible deals go to `#ch-deals` with the listing, Chromepedia's typical price, the percent under, and max offers at 25% and 30% return. Estimated $0.15–$1.80 a month. Adds `keywords` to `watchlist.csv` and a near-miss log (Actions log only).
+- [x] **Wallet chain category check** (2026-12-10). Grailed files Chrome Hearts wallet chains under both Jewelry (collected) and Wallets (not collected): 169 of 333 active ones are in Wallets. Adding Wallets would add about 7 listings a day, about 1 of them a wallet chain. Decided 2026-12-10: not added.
 - [ ] **Red-flag check on each deal.** A second Claude step looks at the title, description, photos and public seller stats (feedback count, account age, listing count; never seller names or IDs). It lists warning signs and the exact photos or questions to ask the seller. It never says an item is authentic.
 - [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords and the 80% price ratio.
 
@@ -176,11 +176,14 @@ Every bot reads our data and posts only what we need, never raw collected data.
 ## Offer math
 
 ```
-net after selling = avg sold price × (1 − fee %) − shipping
-max offer         = net after selling ÷ (1 + target return)
+net after selling = sold price − Grailed fees − our shipping when we resell
+max total cost    = net after selling ÷ (1 + target return)
+max offer         = max total cost − the seller's shipping charge to us
 ```
 
-Example: a piece averages $800 sold, ~13% Grailed fees, $15 shipping → keep ~$681. For a 30% return on what you pay, offer up to $681 ÷ 1.3 ≈ **$524**.
+Grailed's seller fees ([fees](https://support.grailed.com/hc/en-us/articles/30282580172045-What-are-the-fees), [payment processing](https://support.grailed.com/hc/en-us/articles/30299544492301-Does-Grailed-charge-a-payment-processing-fee), checked 2026-12-09): 9% commission on sales of $120 and up (6%, minimum $1.99, under $120), plus 3.49% + $0.49 US payment processing. Grailed says fees can change; they're in `config.py`. Sales tax a buyer may pay is not included.
+
+Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shipping → keep **$684.59**. For a 30% return on what you pay, pay at most $684.59 ÷ 1.3 = $526 in total; if the seller charges $15 shipping, offer up to **$511**. Offers are rounded down to whole dollars.
 
 "Return" here means profit as a share of what you **pay**, not of the sale price.
 
@@ -188,7 +191,7 @@ Example: a piece averages $800 sold, ~13% Grailed fees, $15 shipping → keep ~$
 
 ## Ground rules
 
-- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (one run a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run, once the tracked pool has filled up (a few weeks), is about 20 search requests, ~60 "still up?" lookups and up to ~700 sold/removed checks (capped at 800), all 3 seconds apart: roughly 750 requests and 40 minutes.
+- **Be gentle with the sites.** Grailed has no public API and its terms don't allow scraping. Keep requests few and slow (the full collection once a day, plus the hourly hunter's ~2–3 search requests an hour, ~60 a day), never log in or get around a login or bot check, and use this for personal research only. A daily Grailed run, once the tracked pool has filled up (a few weeks), is about 20 search requests, ~60 "still up?" lookups and up to ~700 sold/removed checks (capped at 800), all 3 seconds apart: roughly 750 requests and 40 minutes.
 - **Suggestions only.** The tool never sends offers or messages by itself. A person decides.
 - **Underpriced can mean fake.** Listings far below market get flagged for an authenticity check, not called a deal.
 - **No secrets in the code.** Webhook links and any keys go in GitHub repository secrets.
@@ -196,9 +199,15 @@ Example: a piece averages $800 sold, ~13% Grailed fees, $15 shipping → keep ~$
 ## Setup
 
 1. Public GitHub repo (unlimited free Actions minutes).
-2. Add secrets: `DISCORD_WEBHOOK_URL` for error and deal alerts.
+2. Add secrets (Settings → Secrets and variables → Actions → New repository secret):
+   - `DISCORD_WEBHOOK_URL`: error and health alerts.
+   - `DEALS_WEBHOOK_URL`: possible deals from the hourly hunter (its own channel, e.g. `#ch-deals`).
+   - `ANTHROPIC_API_KEY`: Claude API key for the hunter's matching (set a monthly spend limit in the Claude Console).
 3. Settings → Actions → General → Workflow permissions → **Read and write**.
-4. Actions tab → **Daily collect** → **Run workflow** once to start collecting. After that it runs every day at 14:17 UTC.
+4. Actions tab → **Daily collect** → **Run workflow** once to start collecting. After that it runs every day at 14:17 UTC (9:17 AM Eastern in winter, 10:17 AM in summer).
+5. Actions tab → **Hourly hunt** → **Run workflow** once to check it works. After that it runs every hour at minute 37.
+
+**Hourly hunter, on your own computer:** `python hunt.py --dry-run --no-ai` prints the alerts it would send, without Claude or Discord. Drop `--no-ai` to use Claude (needs `ANTHROPIC_API_KEY`). Add `--since-minutes 600` to look further back.
 
 **Run it on your own computer:**
 ```bash
@@ -221,11 +230,17 @@ config.py              settings: categories, request pacing, relist and alert th
 run_all.py             supervisor: runs collectors, merges, saves, alerts
 collectors/grailed.py  Grailed collector
 storage.py             data files: merge, de-dupe, price history, relist detection
-alerts.py              Discord messages
+alerts.py              Discord messages (errors, and deals to their own channel)
+hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal alerts
+watchlist.py           reads watchlist.csv; the free keyword and price pre-filter
+watchlist.csv          pieces to watch: typical sold price, notes, title keywords
+matcher.py             Claude Haiku confirms which watchlist piece a listing is
+offers.py              Grailed fees and suggested max offers
 scripts/explore_grailed.py   one-off script used to check how Grailed serves data
 scripts/probe_listing_page.py  one-off check: can a plain request read a listing's sold data?
 tests/                 tests (pytest)
 .github/workflows/collect.yml  the daily GitHub Actions run
+.github/workflows/hunt.yml     the hourly deal hunter (memory kept in GitHub's cache, nothing committed)
 ```
 
 ## Related

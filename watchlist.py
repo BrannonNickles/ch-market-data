@@ -1,0 +1,141 @@
+"""
+The watchlist and the free pre-filter.
+
+watchlist.csv lists pieces we want to catch cheap, with a typical sold price
+(from Chromepedia for now) and title keywords. Before any listing goes to
+Claude, this file checks it cheaply against every watchlist row:
+
+  1. Category: the listing's category fits the row (hats, jewelry, clothing).
+  2. Words:    the title has enough of the row's name words (60%), OR any one
+               of its keywords. Keyword format, from watchlist.csv:
+                 "beanie, watch cap"   commas = alternatives, any one is enough
+                 "levi + cross patch"  plus = all of these must appear
+               A row with a "+" keyword is decided by its keywords only.
+  3. Price:    price + US shipping is at most 80% of the typical sold price.
+
+Passes all three: a candidate (goes to Claude to confirm).
+Passes category and price but not words: a "near miss", printed in the run
+log so we can tune keywords. Near misses never go to Discord.
+
+Rows with no typical price, or marked out of collector scope, are skipped.
+"""
+
+import csv
+import math
+import re
+from pathlib import Path
+
+import config
+
+
+def normalize(text):
+    """Lowercase, drop apostrophes (levi's -> levis), and turn other punctuation into spaces."""
+    text = (text or "").lower().replace("'", "").replace("’", "")
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def phrase_in(phrase, title_norm):
+    """
+    True if the phrase appears in the (normalized) title at the start of a word.
+    Spaces and hyphens inside the phrase are optional, so "t-bar" matches
+    "t bar" and "tbar", and "levi" matches "levis".
+    """
+    parts = normalize(phrase).split()
+    if not parts:
+        return False
+    pattern = r"\b" + r"\s*".join(re.escape(p) for p in parts)
+    return re.search(pattern, title_norm) is not None
+
+
+def name_words(name):
+    """The words of a row's name worth matching: no (parenthetical) parts, no filler words."""
+    name = re.sub(r"\(.*?\)", " ", name)
+    words = []
+    for w in normalize(name).split():
+        if w not in config.NAME_FILLER_WORDS and w not in words:
+            words.append(w)
+    return words
+
+
+def parse_keywords(text):
+    """'a, b + c' -> [['a'], ['b', 'c']]: a list of alternatives, each a list of must-haves."""
+    groups = []
+    for alt in (text or "").split(","):
+        parts = [p.strip() for p in alt.split("+") if p.strip()]
+        if parts:
+            groups.append(parts)
+    return groups
+
+
+def load_watchlist(path=None):
+    """Read watchlist.csv. Returns only rows the hunter can use (priced and in scope)."""
+    path = Path(path or config.WATCHLIST_CSV)
+    rows = []
+    with path.open(newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if not (r.get("typical_sold_price") or "").strip():
+                continue  # no price yet: can't judge a deal
+            if (r.get("in_collector_scope") or "").strip().lower() == "no":
+                continue
+            categories = config.WATCHLIST_CATEGORIES.get(r["category"].strip())
+            if not categories:
+                continue  # e.g. eyewear: we don't collect it
+            keywords = parse_keywords(r.get("keywords"))
+            rows.append({
+                "name": r["name"].strip(),
+                "category": r["category"].strip(),
+                "our_categories": categories,
+                "typical": float(r["typical_sold_price"]),
+                "checked_on": (r.get("checked_on") or "").strip(),
+                "notes": (r.get("notes") or "").strip(),
+                "keywords": keywords,
+                "name_words": name_words(r["name"]),
+                # A "+" keyword means "only these exact combinations count".
+                "keywords_only": any(len(g) > 1 for g in keywords),
+            })
+    return rows
+
+
+def words_match(row, title):
+    """Does the title name this watchlist piece closely enough to be worth asking Claude?"""
+    t = normalize(title)
+    for group in row["keywords"]:
+        if all(phrase_in(p, t) for p in group):
+            return True
+    if row["keywords_only"] or not row["name_words"]:
+        return False
+    found = sum(1 for w in row["name_words"] if phrase_in(w, t))
+    return found >= max(1, math.ceil(config.NAME_WORD_SHARE * len(row["name_words"])))
+
+
+def total_price(listing):
+    """What we'd pay: asking price plus the seller's US shipping."""
+    return float(listing["price"]) + float(listing.get("shipping") or 0)
+
+
+def prefilter(listings, rows):
+    """
+    Split listings into candidates and near misses.
+
+    listings: dicts with listing_id, title, category, price, shipping (see hunt.py)
+    Returns (candidates, near_misses):
+      candidates:  [(listing, [rows it might be])]
+      near_misses: [(listing, [rows it was cheap enough for])]
+    """
+    candidates, near_misses = [], []
+    for listing in listings:
+        total = total_price(listing)
+        cheap_for, matches = [], []
+        for row in rows:
+            if listing["category"] not in row["our_categories"]:
+                continue
+            if total > config.DEAL_MAX_RATIO * row["typical"]:
+                continue
+            cheap_for.append(row)
+            if words_match(row, listing["title"]):
+                matches.append(row)
+        if matches:
+            candidates.append((listing, matches))
+        elif cheap_for:
+            near_misses.append((listing, cheap_for))
+    return candidates, near_misses

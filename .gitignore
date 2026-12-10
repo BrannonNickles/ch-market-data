@@ -11,3 +11,6 @@ __pycache__/
 
 # Test output from scripts/explore_grailed.py (sample data, not part of the dataset)
 scripts/explore_output/
+
+# Hourly hunter memory (kept by GitHub's cache, never committed)
+state/

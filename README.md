@@ -49,6 +49,8 @@ Think of it as an auction house flipper tool, but for Chrome Hearts.
 
 Every collector saves listings in the same shape, whatever the platform, in `data/listings.csv`:
 
+`data/` is not part of this repo. Since 2026-12-10 it lives in a separate **private** repo, `ch-market-data-private`, because listings include seller IDs. The workflows check it out into `data/`, so the code reads and writes `data/` as before (see Setup).
+
 | Field | Example | Notes |
 |---|---|---|
 | `platform` | `grailed` | |
@@ -138,7 +140,8 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **"🟢 Dropped into deal range" section** (2026-12-10). At the top of the daily post: watchlist listings of any age whose price dropped since yesterday (from `price_changes.csv`) and whose total is now at or under their price line, Claude-confirmed with the same saved answers, showing old price → new price. Very cheap ones say "check authenticity". Fills the gap where a listing got cheap after the hourly hunter saw it.
 - [x] **Tighter hat keywords** (2026-12-10). Cemetery Cross trucker → `cemetery`, CH Hollywood trucker → `hollywood` (no standalone `trucker`). Rows with keywords are now decided by keywords only; name words are a fallback for rows without keywords (and still feed the near-miss log). Keyword candidates in 30 days of listings: 196 → 38.
 - [x] **Alert restyle + sales tax** (2026-12-10). One alert format for the hourly hunter, daily post and backlog scan. Title compares the asking price with the 30% max offer (same basis: both before shipping and tax), e.g. "🎯 Ask $1,769 · Horseshoe Floral Zip-Up · max offer $1,352 (−23%)", or ✅ when the asking price is already at or under it; linked to the listing. When it is, the alert is labelled "🟢 Meets 30% at asking" (green), even above the price line (check authenticity still comes first). The total cost is in the Listing field; large photo; fields 🔍 Match, ⚠️ Check before offering, 💰 Max offer, 📊 Price, 🏷️ Listing (price + shipping + est. tax = total, days, drops), 💸 Resale; footer "Grailed · Chrome Hearts" with a timestamp. New `watchlist.csv` columns: `short_name` (alert titles) and `alert_note` (the part of the notes we want to see; `notes` stay for Claude). Price line and offer-target line are in the Actions log, not the alert. Sales tax added to costs, offers and tiers (see Offer math).
-- [ ] **One-time backlog scan** (`backlog.py`, run by hand with the "Backlog scan (one-time)" workflow). The hourly hunter only sees new listings, so watchlist pieces listed before it started were never checked. Reads `listings.csv` only (no Grailed requests): listings under 21 days use the hourly ratio (1.30), 21+ days the daily ratio (1.45). Claude confirms with the same saved answers. Posts one short header (counts and "Backlog listings have sat unsold. Check authenticity and condition carefully."), then one full hourly-style alert per listing (photo, offers, match note, labels, days listed): grouped by the alert's label: "meets 30% at asking" first (its own count in the header), then check authenticity, possible deals and offer targets, each furthest under its price line first. Goes to the `BACKLOG_WEBHOOK_URL` secret's channel (falls back to `DEALS_WEBHOOK_URL`), about 2.5 s apart and waiting whenever Discord's rate-limit headers or a 429 say so. What it posts is saved to `offer_targets_posted.csv`, so the daily post doesn't repeat it. Free dry run (2026-12-10, with 7.5% tax): 55 keyword candidates before Claude (14 meet 30% at asking, 2 check authenticity, 14 possible deals, 25 offer targets).
+- [x] **One-time backlog scan** (`backlog.py`, run by hand with the "Backlog scan (one-time)" workflow). The hourly hunter only sees new listings, so watchlist pieces listed before it started were never checked. Reads `listings.csv` only (no Grailed requests): listings under 21 days use the hourly ratio (1.30), 21+ days the daily ratio (1.45). Claude confirms with the same saved answers. Posts one short header (counts and "Backlog listings have sat unsold. Check authenticity and condition carefully."), then one full hourly-style alert per listing (photo, offers, match note, labels, days listed): grouped by the alert's label: "meets 30% at asking" first (its own count in the header), then check authenticity, possible deals and offer targets, each furthest under its price line first. Goes to the `BACKLOG_WEBHOOK_URL` secret's channel (falls back to `DEALS_WEBHOOK_URL`), about 2.5 s apart and waiting whenever Discord's rate-limit headers or a 429 say so. What it posts is saved to `offer_targets_posted.csv`, so the daily post doesn't repeat it. Free dry run (2026-12-10, with 7.5% tax): 55 keyword candidates before Claude (14 meet 30% at asking, 2 check authenticity, 14 possible deals, 25 offer targets). Ran 2026-12-10 at ~6:07 PM ET, before a fresh collect, so some listings may have sold: Claude answered 55 listings and 24 alerts were posted and saved.
+- [x] **Private data repo** (2026-12-10). All collected data (`listings.csv`, raw backups, run log, Claude's answers, what was posted) moved to the private repo `ch-market-data-private`, because `listings.csv` has seller IDs and this repo is public. The daily collect and backlog workflows check it out into `data/` with `DATA_REPO_TOKEN` (a fine-grained token limited to that one repo) and push new data there; this repo's workflows only need read access. `data/` was also removed from this repo's old commits. The hourly hunter doesn't use `data/`, so it didn't change.
 - [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords, the price line (80% ratio / usual_low) and the offer-target ratios. Move offer targets to their own channel if they crowd out possible deals.
 
 **Phase 3: Build the base.**
@@ -208,6 +211,7 @@ Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shi
 - **Suggestions only.** The tool never sends offers or messages by itself. A person decides.
 - **Underpriced can mean fake.** Listings far below market get flagged for an authenticity check, not called a deal.
 - **No secrets in the code.** Webhook links and any keys go in GitHub repository secrets.
+- **No collected data in the public repo.** It lives in the private `ch-market-data-private` repo.
 
 ## Setup
 
@@ -217,7 +221,8 @@ Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shi
    - `DEALS_WEBHOOK_URL`: possible deals from the hourly hunter (its own channel, e.g. `#ch-deals`).
    - `BACKLOG_WEBHOOK_URL` (optional): the one-time backlog scan's alerts. Left out, they go to the deals channel.
    - `ANTHROPIC_API_KEY`: Claude API key for the hunter's matching (set a monthly spend limit in the Claude Console).
-3. Settings → Actions → General → Workflow permissions → **Read and write**.
+   - `DATA_REPO_TOKEN`: lets the workflows read and save the private data repo (next step).
+3. **Private data repo.** Create `ch-market-data-private` (Private, empty). Then a fine-grained token: GitHub → Settings → Developer settings → Fine-grained tokens → Repository access: only `ch-market-data-private`; Permissions: **Contents: Read and write** (Metadata read-only is added automatically). Save it as the `DATA_REPO_TOKEN` secret above. It expires: renew it before the date. This repo's own workflows only need read access (each workflow sets `contents: read`).
 4. Actions tab → **Daily collect** → **Run workflow** once to start collecting, and **Hourly hunt** → **Run workflow** once to check it works.
 5. **Scheduling is done by cron-job.org, not GitHub** (GitHub's own schedule never fired for either workflow, checked 2026-12-10). The workflows have no `schedule:`, only the **Run workflow** trigger, so nothing runs twice.
    - Token: GitHub → Settings → Developer settings → Fine-grained tokens. Repository access: only `ch-market-data`. Permissions: **Actions: Read and write** (Metadata read-only is added automatically). It expires: renew it before the date and paste the new one into both jobs.
@@ -232,6 +237,7 @@ Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shi
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
+git clone https://github.com/BrannonNickles/ch-market-data-private.git data   # the data (needs access to the private repo)
 .venv/bin/python -m pytest        # tests, no internet needed
 .venv/bin/python run_all.py       # a real collection into data/
 ```
@@ -261,8 +267,10 @@ scripts/explore_grailed.py   one-off script used to check how Grailed serves dat
 scripts/backfill_shipping.py one-off: filled the shipping column from raw backups (2026-12-10)
 scripts/probe_listing_page.py  one-off check: can a plain request read a listing's sold data?
 tests/                 tests (pytest)
-.github/workflows/collect.yml  the daily GitHub Actions run
+.github/workflows/collect.yml  the daily GitHub Actions run (data checked out from, and saved to, the private repo)
+.github/workflows/backlog.yml  the one-time backlog scan (run by hand)
 .github/workflows/hunt.yml     the hourly deal hunter (memory kept in GitHub's cache, nothing committed)
+data/                  not in this repo: a clone of the private ch-market-data-private repo
 ```
 
 ## Related

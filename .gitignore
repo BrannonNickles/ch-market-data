@@ -14,3 +14,7 @@ scripts/explore_output/
 
 # Hourly hunter memory (kept by GitHub's cache, never committed)
 state/
+
+# Collected data lives in the private repo ch-market-data-private.
+# For local runs, clone it here: git clone <private repo URL> data
+data/

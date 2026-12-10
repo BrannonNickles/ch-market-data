@@ -1,5 +1,5 @@
 # Runs the collectors once a day on GitHub's computers and saves the results
-# back into this repository (everything under data/).
+# into the private data repo ch-market-data-private (checked out as data/).
 name: Daily collect
 
 # Started every day at 9:17 AM Eastern (America/New_York, so it stays 9:17
@@ -11,7 +11,7 @@ on:
   workflow_dispatch: # the "Run workflow" button, also what cron-job.org triggers
 
 permissions:
-  contents: write # lets the workflow commit the new data
+  contents: read # data is saved to the private repo with DATA_REPO_TOKEN
 
 concurrency:
   group: collect # never run two collections at once
@@ -22,8 +22,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90 # sold/removed checks can take ~40 min (800 at 3 s apart)
     steps:
-      - name: Get the code and data
+      - name: Get the code
         uses: actions/checkout@v4
+
+      # The data lives in the private repo ch-market-data-private (listings
+      # include seller IDs). DATA_REPO_TOKEN is a fine-grained token limited to
+      # that one repo (Contents: read and write), so it can't touch anything else.
+      - name: Get the data (private repo)
+        uses: actions/checkout@v4
+        with:
+          repository: BrannonNickles/ch-market-data-private
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -54,12 +64,13 @@ jobs:
 
       # Runs even if a collector failed, so the run log and any other
       # platform's data are still saved.
-      - name: Save data to the repository
+      - name: Save data to the private repo
         if: always()
         run: |
+          cd data
           git config user.name "ch-market-data bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/
+          git add -A
           if git diff --cached --quiet; then
             echo "No data changes to save."
           else

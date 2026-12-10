@@ -98,14 +98,9 @@ def header(items):
 
 
 def alert_for(listing, row, answer):
-    """The hourly hunter's full alert (photo, offers, match note, labels), plus how long it has been listed."""
-    embed = hunt.build_alert(listing, row, answer, ratio=ratio_for(listing))
-    drops = listing["price_drops"]
-    days = listing["days_listed"]
-    listed = f"{days} day" + ("s" if days != 1 else "") + (f", {drops} price drop" + ("s" if drops != 1 else "") if drops else "")
-    embed["fields"].insert(3, {"name": "Listed", "value": listed, "inline": True})
-    embed["footer"] = {"text": "Backlog scan. Suggestion only, no offer has been sent."}
-    return embed
+    """The hourly hunter's full alert, with this listing's ratio and how long it has been listed."""
+    return ot.full_alert(listing, row, answer, ratio_for(listing),
+                         footer="Backlog scan. Suggestion only, no offer has been sent.")
 
 
 def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True):
@@ -158,16 +153,6 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     return summary
 
 
-def print_post(payload):
-    if "content" in payload:
-        print(f"\n{payload['content']}")
-        return
-    e = payload["embeds"][0]
-    print(f"\n--- {e['title']}\n{e['url']}")
-    for f in e["fields"]:
-        print(f"  {f['name']}: {f['value']}")
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description="One-time backlog scan of listings.csv against the watchlist")
     p.add_argument("--dry-run", action="store_true", help="print the post instead of sending; save nothing")
@@ -175,7 +160,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     try:
         run(match_fn=hunt.no_ai_match if args.no_ai else None,
-            send_fn=print_post if args.dry_run else None,
+            send_fn=ot.print_message if args.dry_run else None,
             save=not args.dry_run, save_matches=not args.no_ai)
     except Exception as e:
         alerts.send_discord(f"Backlog scan failed: {type(e).__name__}: {str(e)[:300]}")

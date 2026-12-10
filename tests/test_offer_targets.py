@@ -50,6 +50,19 @@ class FakeClaude:
                                   "reason": "title and photo match", "flag": ""} for l, _ in candidates}
 
 
+def alerts_in(sent):
+    """The alert embeds sent (everything after the header message)."""
+    return [m["embeds"][0] for m in sent if "embeds" in m]
+
+
+def ids(sent):
+    return [e["url"].rsplit("/", 1)[1] for e in alerts_in(sent)]
+
+
+def fields(embed):
+    return {f["name"]: f["value"] for f in embed["fields"]}
+
+
 def run(listings, claude=None, today=TODAY, drops=None):
     sent = []
     claude = claude or FakeClaude()
@@ -69,10 +82,7 @@ def test_only_stale_price_dropped_listings_with_shipping_count():
     )
     summary, sent, _ = run(listings)
     assert summary["confirmed"] == 2
-    text = sent[0]["description"]
-    assert "/listings/1)" in text and "/listings/6)" in text
-    for lid in (2, 3, 4, 5):
-        assert f"/listings/{lid})" not in text
+    assert sorted(ids(sent)) == ["1", "6"]
 
 
 def test_only_the_offer_target_range_with_the_daily_ratio():
@@ -85,20 +95,25 @@ def test_only_the_offer_target_range_with_the_daily_ratio():
         row(5, price=650),                       # over the hourly 1.30 line but under daily 1.45
     )
     _, sent, _ = run(listings)
-    text = sent[0]["description"]
-    assert [lid for lid in "12345" if f"/listings/{lid})" in text] == ["2", "3", "5"]
+    assert sorted(ids(sent)) == ["2", "3", "5"]
+    e = next(e for e in alerts_in(sent) if e["url"].endswith("/5"))
+    assert e["title"].startswith("🎯 Offer target")  # labelled with the daily ratio, not the hourly one
 
 
-def test_sorted_by_days_listed_with_all_the_numbers():
+def test_header_then_full_alerts_sorted_by_days_listed():
     listings = listings_of(row(1, listed="2026-11-10", drops=2), row(2, listed="2026-08-01"))
     _, sent, _ = run(listings)
-    text = sent[0]["description"]
-    assert text.index("/listings/2)") < text.index("/listings/1)")  # 131 days before 30 days
-    first = text.split("\n\n")[1]  # [0] is the section heading
-    # price + shipping = total, drops, days, both max offers ($741 typical, $15 shipping), gap
-    assert "$560 + $15 = $575 · 1 drop · 131 days · max offer 30%: $471 / 25%: $491 · asking is $89 above" in first
-    assert "2 drops · 30 days" in text
-    assert sent[0]["title"] == "Daily: 🎯 2 offer targets new or price-dropped"
+    assert sent[0] == {"content": "**Daily:** 🎯 2 offer targets new or price-dropped"}
+    assert ids(sent) == ["2", "1"]  # 131 days before 30 days
+    e = alerts_in(sent)[0]
+    assert e["title"].startswith("🎯 Offer target") and e["image"]["url"].endswith("/2")  # hourly format, with photo
+    f = fields(e)
+    assert f["Price"] == "$560 + $15 shipping = $575"
+    assert f["Listed"] == "131 days, 1 price drop"
+    assert f["Why it's posted"] == "new to the offer-target list"
+    assert "offer up to **$471**" in f["Suggested max offer"] and "asking is $89 above" in f["Suggested max offer"]
+    assert "Match" in f and "Offer-target line" in f
+    assert fields(alerts_in(sent)[1])["Listed"] == "30 days, 2 price drops"
     assert "999001" not in json.dumps(sent)  # never seller details
 
 
@@ -109,11 +124,10 @@ def test_second_day_posts_only_new_or_dropped_and_counts_the_rest():
     listings[("grailed", "2")]["last_price"] = 540.0
     listings.update(listings_of(row(3)))
     summary, sent, claude = run(listings, today=date(2026, 12, 11))
-    text = sent[0]["description"]
-    assert "/listings/1)" not in text
-    assert "/listings/2)** (dropped from $575)" in text
-    assert "/listings/3)** (new)" in text
-    assert "plus 1 still listed" in text
+    assert sorted(ids(sent)) == ["2", "3"]
+    why = {e["url"].rsplit("/", 1)[1]: fields(e)["Why it's posted"] for e in alerts_in(sent)}
+    assert why == {"2": "dropped from $575", "3": "new to the offer-target list"}
+    assert "plus 1 offer targets still listed" in sent[0]["content"]
     assert claude.asked == [["3"]]  # 1 and 2 were answered yesterday: not asked again
 
 
@@ -150,13 +164,21 @@ def test_claude_is_asked_in_batches(monkeypatch):
     assert [len(b) for b in claude.asked] == [2, 2, 1]
 
 
-def test_long_lists_are_capped(monkeypatch):
-    monkeypatch.setattr(config, "OFFER_TARGET_MAX_LINES", 2)
-    _, sent, _ = run(listings_of(*(row(i) for i in range(1, 6))))
-    text = sent[0]["description"]
-    assert text.count("/listings/") == 2
-    assert "…and 3 more new or price-dropped" in text
-    assert len(text) <= 4000
+def test_daily_cap_leaves_the_rest_for_tomorrow(monkeypatch):
+    monkeypatch.setattr(config, "DAILY_MAX_ALERTS", 2)
+    listings = listings_of(*(row(i) for i in range(1, 6)))
+    _, sent, _ = run(listings)
+    assert len(alerts_in(sent)) == 2
+    assert "Showing 2 of 5 today; the rest come tomorrow." in sent[0]["content"]
+    _, sent2, _ = run(listings, today=date(2026, 12, 11))
+    assert len(alerts_in(sent2)) == 2 and not set(ids(sent)) & set(ids(sent2))  # the next ones, not repeats
+
+
+def test_failed_send_is_retried_the_next_day():
+    listings = listings_of(row(1))
+    offer_targets.run(listings=listings, match_fn=FakeClaude(), send_fn=lambda m: False, today=TODAY, drops={})
+    _, sent, _ = run(listings, today=date(2026, 12, 11))
+    assert ids(sent) == ["1"]
 
 
 def test_dry_run_with_no_ai_saves_nothing(capsys):
@@ -176,20 +198,20 @@ def test_dry_run_with_no_ai_saves_nothing(capsys):
 # 🟢 Dropped into deal range
 # ---------------------------------------------------------------------------
 
-def test_drop_into_deal_range_is_its_own_top_section():
+def test_drop_into_deal_range_comes_first():
     listings = listings_of(
         row(1, price=450, listed="2026-12-01", drops=1),  # $465 total <= $488 price line, dropped from $600
-        row(2, price=560),                                # an offer target, for the second section
+        row(2, price=560),                                # an offer target
     )
     _, sent, _ = run(listings, drops={"1": 600.0})
-    post = sent[0]
-    assert post["title"] == "Daily: 🟢 1 dropped into deal range · 🎯 1 offer targets new or price-dropped"
-    text = post["description"]
-    assert text.startswith("**🟢 Dropped into deal range**")
-    assert text.index("/listings/1)") < text.index("**🎯 Offer targets**") < text.index("/listings/2)")
-    # old price -> new price, total, days listed (any age counts here), both max offers
-    assert "$600 → **$450** + $15 = $465 · 9 days · max offer 30%: $471 / 25%: $491" in text
-    assert "price line $488" in text
+    assert sent[0]["content"] == "**Daily:** 🟢 1 dropped into deal range · 🎯 1 offer targets new or price-dropped"
+    assert ids(sent) == ["1", "2"]
+    deal = alerts_in(sent)[0]
+    assert deal["title"].startswith("Possible deal")
+    f = fields(deal)
+    assert f["Price drop"] == "$600 → $450 today"
+    assert f["Listed"] == "9 days, 1 price drop"
+    assert f["Price line"] == "$488"
 
 
 def test_drop_that_stays_above_the_price_line_is_not_in_the_deal_section():
@@ -211,7 +233,9 @@ def test_deal_drop_needs_claude_and_uses_the_saved_answers():
 def test_very_cheap_drop_says_check_authenticity():
     listings = listings_of(row(1, price=250, listed="2026-12-01"))  # $265 <= 40% of $741
     _, sent, _ = run(listings, drops={"1": 600.0})
-    assert "⚠️ check authenticity" in sent[0]["description"]
+    e = alerts_in(sent)[0]
+    assert e["title"].startswith("⚠️ Check authenticity")
+    assert "Why the warning" in fields(e)
 
 
 def test_price_drops_are_read_from_todays_price_changes(tmp_path):

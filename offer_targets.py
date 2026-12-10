@@ -1,5 +1,6 @@
 """
-Daily "Offer targets" post, in two sections:
+Daily "Offer targets" post: one short header message, then one full alert per
+listing (the hourly hunter's format: photo, offers, match note, labels), for:
 
   🟢 Dropped into deal range: watchlist listings whose price dropped since
      yesterday and whose total is now at or under their price line. The
@@ -26,13 +27,16 @@ ONE RUN
    is asked about once (a stale listing's title and photo rarely change).
 4. Offer targets: compare with what the last post showed (data/offer_targets_posted.csv).
    Post only listings that are NEW to the list or DROPPED in price since then,
-   plus a "plus N still listed" line. No deal-range drops and no offer-target
-   changes: no post.
+   The header gives the counts and "plus N still listed". Then one alert per
+   listing, deal-range drops first, at most DAILY_MAX_ALERTS a day, paced for
+   Discord's rate limits. A listing is recorded as posted only if its alert was
+   sent, so any over the cap (or a failed send) come the next day.
+   No deal-range drops and no offer-target changes: no post at all.
 
 Suggestions only: nothing is ever offered or sent to a seller.
 
 Run it yourself:
-  python offer_targets.py --dry-run            print the post, don't save anything
+  python offer_targets.py --dry-run            print the messages, don't save anything
   python offer_targets.py --dry-run --no-ai    same, and skip Claude
 """
 
@@ -46,11 +50,9 @@ import alerts
 import config
 import hunt
 import matcher
-import offers
 import storage
 import watchlist
 
-OFFER_TARGET_COLOR = hunt.OFFER_TARGET_COLOR
 MATCH_COLUMNS = ["listing_id", "watchlist_name", "confidence", "reason", "flag", "asked_on"]
 POSTED_COLUMNS = ["listing_id", "watchlist_name", "total", "first_posted", "last_posted"]
 
@@ -233,88 +235,91 @@ def changes_since_last_post(confirmed, posted):
     return changed, unchanged
 
 
-def new_posted_state(confirmed, posted, today):
-    """What the list holds now (listings that left it are dropped)."""
+def new_posted_state(confirmed, posted, today, sent_ids):
+    """
+    What the list holds now (listings that left it are dropped). A listing is
+    recorded at today's total only if its alert was sent. One that wasn't sent
+    (over the daily cap, or Discord failed) keeps its old record, or none, so
+    it still counts as new or dropped tomorrow.
+    """
     state = {}
     for listing, row, _ in confirmed:
-        before = posted.get(listing["listing_id"]) or {}
-        state[listing["listing_id"]] = {
-            "listing_id": listing["listing_id"], "watchlist_name": row["name"],
-            "total": f"{watchlist.total_price(listing):.2f}",
-            "first_posted": before.get("first_posted") or today.isoformat(),
-            "last_posted": today.isoformat(),
-        }
+        lid = listing["listing_id"]
+        before = posted.get(lid)
+        total = watchlist.total_price(listing)
+        if lid in sent_ids:
+            state[lid] = {"listing_id": lid, "watchlist_name": row["name"], "total": f"{total:.2f}",
+                          "first_posted": (before or {}).get("first_posted") or today.isoformat(),
+                          "last_posted": today.isoformat()}
+        elif before is not None:
+            state[lid] = before  # unchanged, or changed but not sent: keep the record as it was
     return state
 
 
-def line_for(listing, row, why):
-    """One listing in the post. Public listing details and our numbers only."""
-    total = watchlist.total_price(listing)
-    offer_bits = []
-    for target in config.TARGET_RETURNS:
-        offer = offers.max_offer(row["typical"], target, listing["shipping"])
-        offer_bits.append(f"{target:.0%}: ${offer:,}")
-    drops = f"{listing['price_drops']} drop" + ("s" if listing["price_drops"] != 1 else "")
-    gap = offers.asking_vs_offer(listing["price"], offers.max_offer(row["typical"], config.OFFER_TARGET_RETURN,
-                                                                     listing["shipping"]))
-    title = listing["title"][:60].replace("[", "(").replace("]", ")")
-    return (f"**[{title}]({listing['url']})** ({why})\n"
-            f"${listing['price']:,.0f} + ${listing['shipping']:,.0f} = ${total:,.0f} · {drops} · "
-            f"{listing['days_listed']} days · max offer {' / '.join(offer_bits)} · {gap}\n"
-            f"↳ {row['name']}, typical ${row['typical']:,.0f}")
+def listed_field(listing):
+    days, drops = listing["days_listed"], listing["price_drops"]
+    value = f"{days} day" + ("s" if days != 1 else "")
+    if drops:
+        value += f", {drops} price drop" + ("s" if drops != 1 else "")
+    return {"name": "Listed", "value": value, "inline": True}
 
 
-def deal_line(listing, row):
-    """One "dropped into deal range" listing: old price -> new price, and our numbers."""
-    total = watchlist.total_price(listing)
-    check_auth = total <= config.AUTH_CHECK_RATIO * row["typical"]
-    offer_bits = [f"{t:.0%}: ${offers.max_offer(row['typical'], t, listing['shipping']):,}"
-                  for t in config.TARGET_RETURNS]
-    title = listing["title"][:60].replace("[", "(").replace("]", ")")
-    label = "⚠️ check authenticity, " if check_auth else ""  # very cheap may mean fake (CLAUDE.md)
-    return (f"**[{title}]({listing['url']})** ({label}price line ${watchlist.price_line(row):,.0f})\n"
-            f"${listing['old_price']:,.0f} → **${listing['price']:,.0f}** + ${listing['shipping']:,.0f} = ${total:,.0f} · "
-            f"{listing['days_listed']} days · max offer {' / '.join(offer_bits)}\n"
-            f"↳ {row['name']}, typical ${row['typical']:,.0f}")
-
-
-def build_post(deal_drops, changed, still_listed):
+def full_alert(listing, row, answer, ratio, extra=(), footer="Suggestion only, no offer has been sent."):
     """
-    The Discord embed, or None when there is nothing to report.
-    deal_drops: [(listing, row, answer)] dropped into the deal range today (top section)
-    changed:    [(listing, row, answer, why)] offer targets new or price-dropped
+    The hourly hunter's full alert (photo, offers, match note, labels) with the
+    given offer-target ratio, plus "Listed" and any extra fields after the price
+    fields. Used by the daily post and the backlog scan.
     """
+    embed = hunt.build_alert(listing, row, answer, ratio=ratio)
+    embed["fields"][3:3] = [listed_field(listing), *extra]
+    embed["footer"] = {"text": footer}
+    return embed
+
+
+def deal_alert(listing, row, answer):
+    """A listing that dropped into the deal range today."""
+    drop = {"name": "Price drop", "value": f"${listing['old_price']:,.0f} → ${listing['price']:,.0f} today",
+            "inline": True}
+    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [drop],
+                      "Daily post: dropped into deal range. Suggestion only, no offer has been sent.")
+
+
+def target_alert(listing, row, answer, why):
+    """An offer target that is new to the list, or dropped in price since it was last posted."""
+    reason = {"name": "Why it's posted", "value": "new to the offer-target list" if why == "new" else why,
+              "inline": True}
+    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [reason],
+                      f"Daily post: offer target (listed {config.OFFER_TARGET_MIN_DAYS}+ days with a price drop). "
+                      "Suggestion only, no offer has been sent.")
+
+
+def header(deal_drops, changed, still_listed, shown):
+    """The one short message posted before the alerts, or None when there is nothing to report."""
     if not deal_drops and not changed:
         return None
-    room = config.OFFER_TARGET_MAX_LINES
-    lines = []
-    if deal_drops:
-        shown = deal_drops[:room]
-        room -= len(shown)
-        lines.append("**🟢 Dropped into deal range**")
-        lines += [deal_line(l, r) for l, r, _ in shown]
-        if len(deal_drops) > len(shown):
-            lines.append(f"…and {len(deal_drops) - len(shown)} more dropped into deal range")
-    if changed or still_listed:
-        lines.append("**🎯 Offer targets**")
-        shown = changed[:max(room, 0)]
-        lines += [line_for(l, r, why) for l, r, _, why in shown]
-        extra = len(changed) - len(shown)
-        if extra:
-            lines.append(f"…and {extra} more new or price-dropped")
-        lines.append(f"plus {still_listed} still listed (unchanged since the last post)")
     parts = []
     if deal_drops:
         parts.append(f"🟢 {len(deal_drops)} dropped into deal range")
     if changed:
         parts.append(f"🎯 {len(changed)} offer targets new or price-dropped")
-    return {
-        "title": "Daily: " + " · ".join(parts),
-        "description": "\n\n".join(lines)[:4000],  # Discord's limit is 4096
-        "color": hunt.DEAL_COLOR if deal_drops else OFFER_TARGET_COLOR,
-        "footer": {"text": f"Offer targets: listed {config.OFFER_TARGET_MIN_DAYS}+ days with a price drop. "
-                           "Suggestion only, no offer has been sent."},
-    }
+    text = "**Daily:** " + " · ".join(parts)
+    if still_listed:
+        text += f"\nplus {still_listed} offer targets still listed (unchanged since they were posted)"
+    total = len(deal_drops) + len(changed)
+    if shown < total:
+        text += f"\nShowing {shown} of {total} today; the rest come tomorrow."
+    return {"content": text}
+
+
+def print_message(payload):
+    """--dry-run: print a message instead of posting it."""
+    if "content" in payload:
+        print(f"\n{payload['content']}")
+        return
+    e = payload["embeds"][0]
+    print(f"\n--- {e['title']}\n{e['url']}")
+    for f in e["fields"]:
+        print(f"  {f['name']}: {f['value']}")
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +334,7 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     """
     listings = storage.load_listings() if listings is None else listings
     match_fn = match_fn or matcher.match
-    send_fn = send_fn or alerts.send_deal
+    send_fn = send_fn or alerts.send_daily
     today = today or datetime.now(timezone.utc).date()
 
     rows = watchlist.load_watchlist()
@@ -354,17 +359,27 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
 
     posted = read_csv(config.OFFER_TARGETS_POSTED_CSV)
     changed, unchanged = changes_since_last_post(confirmed, posted)
-    post = build_post(deal_drops, changed, len(unchanged))
-    if post:
-        send_fn(post)
+
+    # One short header, then one full alert per listing (deal-range drops first).
+    to_send = ([(l["listing_id"], deal_alert(l, r, a)) for l, r, a in deal_drops]
+               + [(l["listing_id"], target_alert(l, r, a, why)) for l, r, a, why in changed])
+    to_send = to_send[:config.DAILY_MAX_ALERTS]
+    head = header(deal_drops, changed, len(unchanged), len(to_send))
+    sent_ids = set()
+    if head:
+        send_fn(head)
+        for lid, embed in to_send:
+            if send_fn({"embeds": [embed]}) is not False:
+                sent_ids.add(lid)
 
     if save and save_matches:
         write_csv(config.WATCHLIST_MATCHES_CSV, MATCH_COLUMNS, cache)
     if save:
-        write_csv(config.OFFER_TARGETS_POSTED_CSV, POSTED_COLUMNS, new_posted_state(confirmed, posted, today))
+        write_csv(config.OFFER_TARGETS_POSTED_CSV, POSTED_COLUMNS,
+                  new_posted_state(confirmed, posted, today, sent_ids))
 
     summary = {"dropped_today": len(drops), "deal_drops": len(deal_drops), "stale": len(stale), "candidates": len(candidates), "asked_claude": len(cache) - asked_before,
-               "confirmed": len(confirmed), "posted": len(changed), "still_listed": len(unchanged)}
+               "confirmed": len(confirmed), "posted": len(changed), "still_listed": len(unchanged), "alerts_sent": len(sent_ids)}
     print(f"offer targets: {summary}")
     return summary
 
@@ -376,7 +391,7 @@ def main(argv=None):
     args = p.parse_args(argv)
     try:
         run(match_fn=hunt.no_ai_match if args.no_ai else None,
-            send_fn=hunt.print_alert if args.dry_run else None,
+            send_fn=print_message if args.dry_run else None,
             save=not args.dry_run, save_matches=not args.no_ai)
     except Exception as e:
         # Errors go to the error channel as text only: never listing data.

@@ -104,7 +104,7 @@ OFFER_TARGET_RETURN = 0.30  # which max offer the ratios multiply (the stricter 
 # Daily "Offer targets" post (offer_targets.py, runs after the daily collect).
 OFFER_TARGET_MIN_DAYS = 21  # listed at least this many days
 OFFER_TARGET_MIN_DROPS = 1  # and the seller has dropped the price at least once
-OFFER_TARGET_MAX_LINES = 15  # listings shown in one post (Discord caps message length)
+DAILY_MAX_ALERTS = 15  # daily post: at most this many alerts a day; any extra are posted the next day
 OFFER_TARGET_CLAUDE_BATCH = 25  # candidates per Claude request
 WATCHLIST_MATCHES_CSV = "watchlist_matches.csv"  # in data/: Claude's answer per listing, asked once
 OFFER_TARGETS_POSTED_CSV = "offer_targets_posted.csv"  # in data/: what the last post showed, and at what price

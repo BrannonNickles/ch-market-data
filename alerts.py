@@ -68,7 +68,7 @@ MAX_RATE_LIMIT_RETRIES = 3
 def post_paced(url, payload, sleep=time.sleep, post=None):
     """
     Post one webhook message, waiting whenever Discord asks us to.
-    Returns True if it was sent. Used for the backlog scan's many alerts in a row.
+    Returns True if it was sent. Used when posting many alerts in a row (daily post, backlog scan).
     """
     post = post or requests.post
     for _ in range(MAX_RATE_LIMIT_RETRIES + 1):
@@ -96,15 +96,26 @@ def post_paced(url, payload, sleep=time.sleep, post=None):
     return False
 
 
+def _send_paced(tag, url, payload, sleep, post):
+    what = payload.get("content") or payload["embeds"][0].get("title")
+    print(f"[{tag}] {what}")
+    if not url:
+        print("  (webhook not set, so this was only printed)")
+        return False
+    return post_paced(url, payload, sleep=sleep, post=post)
+
+
+def send_daily(payload, sleep=time.sleep, post=None):
+    """
+    Post one daily-post message to the deals channel (DEALS_WEBHOOK_URL), paced:
+    {"content": ...} for the header, or {"embeds": [one alert]}. Returns True if sent.
+    """
+    return _send_paced("DAILY", os.environ.get("DEALS_WEBHOOK_URL"), payload, sleep, post)
+
+
 def send_backlog(payload, sleep=time.sleep, post=None):
     """
     Post one backlog message: {"content": ...} for the header, or {"embeds": [one alert]}.
     Goes to BACKLOG_WEBHOOK_URL (falls back to DEALS_WEBHOOK_URL). Returns True if sent.
     """
-    what = payload.get("content") or payload["embeds"][0].get("title")
-    print(f"[BACKLOG] {what}")
-    url = backlog_webhook()
-    if not url:
-        print("  (BACKLOG_WEBHOOK_URL and DEALS_WEBHOOK_URL not set, so this was only printed)")
-        return False
-    return post_paced(url, payload, sleep=sleep, post=post)
+    return _send_paced("BACKLOG", backlog_webhook(), payload, sleep, post)

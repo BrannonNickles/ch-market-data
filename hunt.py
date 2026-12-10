@@ -210,19 +210,18 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
 
     # 4. Alerts, for confirmed matches still under the price line for the piece Claude picked.
     sent, dropped = 0, 0
-    for listing, _maybe in candidates:
+    for listing, maybe in candidates:
         m = matches.get(listing["listing_id"])
         row = by_name.get(m["watchlist_name"]) if m else None
-        keep = (
-            row is not None
-            and m["confidence"] in config.MATCH_CONFIDENCE_KEEP
-            and listing["category"] in row["our_categories"]
-            and watchlist.total_price(listing) <= config.DEAL_MAX_RATIO * row["typical"]
-        )
-        if keep:
+        why = drop_reason(listing, row, m)
+        if why is None:
             send_fn(build_alert(listing, row, m))
             sent += 1
         else:
+            # Log only (Actions log), never Discord: lets us see what Claude turned down and why.
+            checked_vs = row["name"] if row else ", ".join(r["name"] for r in maybe)
+            print(f"  dropped: ${watchlist.total_price(listing):,.0f} | {listing['title']} "
+                  f"(checked vs {checked_vs}): {why}")
             dropped += 1
         state["handled"][listing["listing_id"]] = today.isoformat()
 
@@ -232,6 +231,23 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
                "alerts": sent, "dropped_by_ai": dropped, "requests": client.request_count}
     print(f"alerts sent: {sent}, candidates dropped after Claude: {dropped}, Grailed requests: {client.request_count}")
     return summary
+
+
+def drop_reason(listing, row, match):
+    """Why a candidate gets no alert, in one line; None if it should get one."""
+    if match is None:
+        return "Claude gave no answer for it"
+    if match["watchlist_name"] == "none":
+        return f"Claude: not a watchlist piece. {match['reason']}"
+    if row is None:
+        return f"Claude named an unknown piece ({match['watchlist_name']})"
+    if match["confidence"] not in config.MATCH_CONFIDENCE_KEEP:
+        return f"Claude: {match['confidence']} confidence. {match['reason']}"
+    if listing["category"] not in row["our_categories"]:
+        return f"wrong category for {row['name']}. Claude: {match['reason']}"
+    if watchlist.total_price(listing) > config.DEAL_MAX_RATIO * row["typical"]:
+        return f"not under {config.DEAL_MAX_RATIO:.0%} of {row['name']}'s ${row['typical']:,.0f}. Claude: {match['reason']}"
+    return None
 
 
 def no_ai_match(candidates, rows):

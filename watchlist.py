@@ -14,8 +14,9 @@ Claude, this file checks it cheaply against every watchlist row:
   3. Price:    price + US shipping is at most 80% of the typical sold price.
 
 Passes all three: a candidate (goes to Claude to confirm).
-Passes category and price but not words: a "near miss", printed in the run
-log so we can tune keywords. Near misses never go to Discord.
+Passes category and price, shares at least one word with the row, but not
+enough to pass: a "near miss", printed in the run log so we can tune
+keywords. Near misses never go to Discord.
 
 Rows with no typical price, or marked out of collector scope, are skipped.
 """
@@ -48,11 +49,14 @@ def phrase_in(phrase, title_norm):
 
 
 def name_words(name):
-    """The words of a row's name worth matching: no (parenthetical) parts, no filler words."""
+    """
+    The words of a row's name worth matching: no (parenthetical) parts, no filler
+    words, no single letters (the "t" of "T-Bar" would match any word starting with t).
+    """
     name = re.sub(r"\(.*?\)", " ", name)
     words = []
     for w in normalize(name).split():
-        if w not in config.NAME_FILLER_WORDS and w not in words:
+        if len(w) > 1 and w not in config.NAME_FILLER_WORDS and w not in words:
             words.append(w)
     return words
 
@@ -108,6 +112,13 @@ def words_match(row, title):
     return found >= max(1, math.ceil(config.NAME_WORD_SHARE * len(row["name_words"])))
 
 
+def shares_a_word(row, title):
+    """Does the title contain at least one of the row's name words or keyword words? (for near misses)"""
+    t = normalize(title)
+    words = list(row["name_words"]) + [p for group in row["keywords"] for p in group]
+    return any(phrase_in(w, t) for w in words)
+
+
 def total_price(listing):
     """What we'd pay: asking price plus the seller's US shipping."""
     return float(listing["price"]) + float(listing.get("shipping") or 0)
@@ -131,9 +142,10 @@ def prefilter(listings, rows):
                 continue
             if total > config.DEAL_MAX_RATIO * row["typical"]:
                 continue
-            cheap_for.append(row)
             if words_match(row, listing["title"]):
                 matches.append(row)
+            elif shares_a_word(row, listing["title"]):
+                cheap_for.append(row)  # related but didn't pass: worth seeing when tuning keywords
         if matches:
             candidates.append((listing, matches))
         elif cheap_for:

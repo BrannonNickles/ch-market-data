@@ -108,9 +108,9 @@ def test_prefilter_price_line_and_near_misses():
     assert "CH Hollywood Patch Trucker Hat" in cand["1"]
     assert "CH Hollywood Patch Trucker Hat" not in cand.get("2", [])
     assert "3" in cand
-    # 4 is cheap for the hat rows but names none of them; 5 is cheap for the
-    # jewelry rows but names none of them (the hat words don't count in jewelry).
-    assert [l["listing_id"] for l, _ in near] == ["4", "5"]
+    # 4 is cheap for the hat rows and shares a word ("hat") without passing: a near miss.
+    # 5 is cheap for the jewelry rows but shares no word with them: not logged at all.
+    assert [l["listing_id"] for l, _ in near] == ["4"]
     assert "5" not in cand
 
 
@@ -205,7 +205,9 @@ def test_matcher_parses_answer_and_sends_notes_not_sellers():
         {"listing_id": "99", "watchlist_name": "Baby Fat Pendant", "confidence": "high", "reason": "not asked", "flag": ""},
     ]})
     result = matcher.match([(c1, [bf]), (c2, [bf])], rows, client=client)
-    assert list(result) == ["11"]  # gold one rejected, unknown ID ignored
+    assert list(result) == ["11", "12"]  # unknown ID ignored
+    assert result["12"]["watchlist_name"] == "none"  # gold one rejected, reason kept for the log
+    assert result["12"]["reason"] == "gold version"
 
     call = client.messages.calls[0]
     assert call["model"] == "claude-haiku-5-5"
@@ -271,6 +273,10 @@ def test_full_run_alerts_once_and_remembers(capsys):
     out = capsys.readouterr().out
     assert "near miss: $215 | Chrome Hearts Horseshoe Hat" in out  # in the log...
     assert all("Horseshoe" not in json.dumps(e) for e in sent)  # ...never in Discord
+    # The candidate Claude dropped is logged with title, price, row and reason, and never posted.
+    assert ("  dropped: $315 | Chrome Hearts Cemetery Trucker (checked vs Cemetery Cross Patch Trucker Hat): "
+            "Claude: low confidence. title and photo match") in out
+    assert all("Cemetery" not in json.dumps(e) for e in sent)
     assert state["handled"] == {"1": "2026-12-10", "2": "2026-12-10"}
     assert state["last_run_ts"] == 1_800_000_000
 
@@ -295,3 +301,26 @@ def test_memory_forgets_after_a_week():
     state = {"handled": {"old": "2026-12-01", "new": "2026-12-09"}}
     hunt.forget_old(state, date(2026, 12, 10))
     assert state["handled"] == {"new": "2026-12-09"}
+
+
+def test_unrelated_cheap_listing_is_not_a_near_miss():
+    rows = list(rows_by_name().values())
+    ring = listing("Chrome Hearts Scroll Band Ring", 300, category="jewelry", lid="7")  # "ring": spacer row
+    earring = listing("Chrome Hearts Plus Stud Earring", 300, category="jewelry", lid="8")  # shares nothing
+    _, near = watchlist.prefilter([ring, earring], rows)
+    assert {l["listing_id"]: [r["name"] for r in rs] for l, rs in near} == {"7": ["6mm Spacer Ring (silver)"]}
+
+
+def test_drop_reasons():
+    row = rows_by_name()["Dagger Pendant (silver)"]
+    l = listing("CH dagger ring", 200, category="jewelry")
+    assert hunt.drop_reason(l, None, None) == "Claude gave no answer for it"
+    none = {"watchlist_name": "none", "confidence": "high", "reason": "it is a ring", "flag": ""}
+    assert hunt.drop_reason(l, None, none) == "Claude: not a watchlist piece. it is a ring"
+    assert hunt.drop_reason(l, row, match(row["name"])) is None
+
+
+def test_single_letters_are_not_name_words():
+    chain = rows_by_name()["Paper Chain T-Bar Wallet Chain"]
+    assert chain["name_words"] == ["paper", "chain", "bar", "wallet"]
+    assert not watchlist.shares_a_word(chain, "Chrome Hearts Trucker")

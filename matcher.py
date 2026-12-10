@@ -109,8 +109,10 @@ def _ask(client, content, rows):
 def match(candidates, rows, client=None):
     """
     Ask Claude which watchlist piece each candidate is.
-    Returns {listing_id: {"watchlist_name", "confidence", "reason", "flag"}}.
-    Listings Claude says are "none", or that it skipped, are left out.
+    Returns {listing_id: {"watchlist_name", "confidence", "reason", "flag"}}, one
+    per answered candidate. watchlist_name is "none" when Claude says it's a
+    different piece (kept, so the hunter can log the reason). Listings Claude
+    skipped, or IDs we didn't ask about, are left out.
     """
     if not candidates:
         return {}  # nothing to ask: no request, no cost
@@ -128,6 +130,6 @@ def match(candidates, rows, client=None):
     asked = {listing["listing_id"] for listing, _ in candidates}
     results = {}
     for a in answers:
-        if a["listing_id"] in asked and a["watchlist_name"] != "none":
+        if a["listing_id"] in asked:
             results[a["listing_id"]] = a
     return results

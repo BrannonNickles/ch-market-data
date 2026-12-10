@@ -97,7 +97,7 @@ All of this is set in `config.py`.
 Other files in `data/`:
 - `price_changes.csv`: one row per price change (date, old price, new price).
 - `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, skipped checks, failed checks, requests made, errors, any category that hit the page limit, and the size of `listings.csv`.
-- `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes. About 1.2 MB a day once clothing is included (see Storage upkeep in the roadmap).
+- `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes. A second run on the same day saves to `YYYY-MM-DD.run2.json.gz` (then `.run3`, and so on) instead of overwriting the first. About 1.2 MB a day once clothing is included (see Storage upkeep in the roadmap).
 
 ## What we can and can't see
 

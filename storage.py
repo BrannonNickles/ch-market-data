@@ -6,6 +6,7 @@ FILES (all in data/)
   price_changes.csv  one row every time a listing's price changes (never edited, only added to)
   run_log.csv        one row per collector per run: how many listings it saw
   raw/<platform>/YYYY-MM-DD.json.gz   that day's untouched responses, compressed
+                                      (a second run that day: YYYY-MM-DD.run2.json.gz, and so on)
 
 A listing is identified by (platform, listing_id), so the same ID on two
 different sites never gets mixed up, and the same listing seen twice is
@@ -116,9 +117,30 @@ def read_run_log():
         return list(csv.DictReader(f))
 
 
-def save_raw(platform, day, payload):
-    """Save the day's untouched responses as compressed JSON so we can reprocess them later."""
+def new_raw_path(platform, day):
+    """Pick a raw backup file name for a new run that won't overwrite an earlier run's backup.
+
+    The first run of the day gets YYYY-MM-DD.json.gz. If that already exists (a second
+    run the same day, e.g. a manual run plus a late scheduled one), it gets
+    YYYY-MM-DD.run2.json.gz, then .run3, and so on. These names sort in run order.
+    """
     path = data_path(f"raw/{platform}/{day}.json.gz")
+    run = 2
+    while path.exists():
+        path = data_path(f"raw/{platform}/{day}.run{run}.json.gz")
+        run += 1
+    return path
+
+
+def save_raw(platform, day, payload, path=None):
+    """Save a run's untouched responses as compressed JSON so we can reprocess them later.
+
+    Leave `path` out on a run's first save: a new file is picked that never overwrites
+    an earlier run's backup. Pass the returned path back in to update that same file
+    later in the same run (e.g. after adding the sold checks).
+    """
+    if path is None:
+        path = new_raw_path(platform, day)
     path.parent.mkdir(parents=True, exist_ok=True)
     with gzip.open(path, "wt", encoding="utf-8") as f:
         json.dump(payload, f)

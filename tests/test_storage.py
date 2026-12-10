@@ -128,6 +128,28 @@ def test_raw_backup_round_trip():
     assert storage.load_raw(path) == payload
 
 
+def test_second_run_same_day_keeps_first_raw_backup():
+    first = {"search": ["run 1"]}
+    second = {"search": ["run 2"]}
+
+    # Run 1: first save, then the update with checks goes to the same file.
+    path1 = storage.save_raw("grailed", "2026-12-10", first)
+    first["checks"] = ["c1"]
+    assert storage.save_raw("grailed", "2026-12-10", first, path=path1) == path1
+
+    # Run 2 the same day gets its own file; run 1's backup is untouched.
+    path2 = storage.save_raw("grailed", "2026-12-10", second)
+    assert path1.name == "2026-12-10.json.gz"
+    assert path2.name == "2026-12-10.run2.json.gz"
+    assert storage.load_raw(path1) == {"search": ["run 1"], "checks": ["c1"]}
+    assert storage.load_raw(path2) == second
+
+    # A third run gets .run3, and sorting by name gives run order.
+    path3 = storage.save_raw("grailed", "2026-12-10", {"search": ["run 3"]})
+    assert path3.name == "2026-12-10.run3.json.gz"
+    assert sorted(p.name for p in path1.parent.iterdir()) == [path1.name, path2.name, path3.name]
+
+
 def test_run_log_gets_new_column_without_losing_old_rows():
     storage.append_rows("run_log.csv", ["date", "new"], [{"date": "2026-12-09", "new": 5}])
     storage.append_rows("run_log.csv", ["date", "new", "capped"], [{"date": "2026-12-10", "new": 7, "capped": "hats"}])

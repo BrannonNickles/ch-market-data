@@ -82,7 +82,8 @@ def run_platform(platform, module, listings, today):
 
     # 1. New listings and which tracked ones are gone.
     result = module.collect(known, active, client=client)
-    storage.save_raw(platform, today, result["raw"])  # backup first, before any converting
+    # Backup first, before any converting. A second run on the same day gets its own file.
+    raw_path = storage.save_raw(platform, today, result["raw"])
     changes = storage.apply_results(listings, platform, result, today)
     storage.append_rows("price_changes.csv", storage.PRICE_CHANGE_COLUMNS, changes)
 
@@ -95,7 +96,7 @@ def run_platform(platform, module, listings, today):
     checked = module.check(queue, client=client)
     storage.apply_checks(listings, platform, checked["checks"], today)
     result["raw"]["checks"] = checked["raw"]
-    storage.save_raw(platform, today, result["raw"])  # backup again, now with the checks
+    storage.save_raw(platform, today, result["raw"], path=raw_path)  # same file again, now with the checks
 
     # 5. Listings the check called "removed" may be reposts too.
     relisted += storage.flag_relists(listings, today)

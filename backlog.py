@@ -99,8 +99,7 @@ def header(items):
 
 def alert_for(listing, row, answer):
     """The hourly hunter's full alert, with this listing's ratio and how long it has been listed."""
-    return ot.full_alert(listing, row, answer, ratio_for(listing),
-                         footer="Backlog scan. Suggestion only, no offer has been sent.")
+    return ot.full_alert(listing, row, answer, ratio_for(listing))
 
 
 def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True):

@@ -256,41 +256,33 @@ def new_posted_state(confirmed, posted, today, sent_ids):
     return state
 
 
-def listed_field(listing):
+def listed_bits(listing):
+    """Days listed and price drops, for the alert's Listing field."""
     days, drops = listing["days_listed"], listing["price_drops"]
-    value = f"{days} day" + ("s" if days != 1 else "")
+    bits = [f"{days} day" + ("s" if days != 1 else "") + " listed"]
     if drops:
-        value += f", {drops} price drop" + ("s" if drops != 1 else "")
-    return {"name": "Listed", "value": value, "inline": True}
+        bits.append(f"{drops} drop" + ("s" if drops != 1 else ""))
+    return bits
 
 
-def full_alert(listing, row, answer, ratio, extra=(), footer="Suggestion only, no offer has been sent."):
+def full_alert(listing, row, answer, ratio, extras=()):
     """
-    The hourly hunter's full alert (photo, offers, match note, labels) with the
-    given offer-target ratio, plus "Listed" and any extra fields after the price
-    fields. Used by the daily post and the backlog scan.
+    The shared alert (hunt.build_alert) with days listed, drops and any extra
+    bits in its Listing field. Used by the daily post and the backlog scan.
     """
-    embed = hunt.build_alert(listing, row, answer, ratio=ratio)
-    embed["fields"][3:3] = [listed_field(listing), *extra]
-    embed["footer"] = {"text": footer}
-    return embed
+    return hunt.build_alert(listing, row, answer, ratio=ratio, listing_extras=[*listed_bits(listing), *extras])
 
 
 def deal_alert(listing, row, answer):
     """A listing that dropped into the deal range today."""
-    drop = {"name": "Price drop", "value": f"${listing['old_price']:,.0f} → ${listing['price']:,.0f} today",
-            "inline": True}
-    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [drop],
-                      "Daily post: dropped into deal range. Suggestion only, no offer has been sent.")
+    drop = f"dropped {hunt.money(listing['old_price'])} → {hunt.money(listing['price'])} today"
+    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [drop])
 
 
 def target_alert(listing, row, answer, why):
     """An offer target that is new to the list, or dropped in price since it was last posted."""
-    reason = {"name": "Why it's posted", "value": "new to the offer-target list" if why == "new" else why,
-              "inline": True}
-    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [reason],
-                      f"Daily post: offer target (listed {config.OFFER_TARGET_MIN_DAYS}+ days with a price drop). "
-                      "Suggestion only, no offer has been sent.")
+    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY,
+                      ["new offer target" if why == "new" else why])
 
 
 def header(deal_drops, changed, still_listed, shown):

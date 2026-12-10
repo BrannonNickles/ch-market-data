@@ -137,6 +137,7 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Collector saves shipping** (2026-12-10). New `shipping` column in `listings.csv`: the seller's US shipping (blank if they don't ship to the US), refreshed by the daily lookup. Existing rows were filled once from the raw backups (`scripts/backfill_shipping.py`, no requests).
 - [x] **"🟢 Dropped into deal range" section** (2026-12-10). At the top of the daily post: watchlist listings of any age whose price dropped since yesterday (from `price_changes.csv`) and whose total is now at or under their price line, Claude-confirmed with the same saved answers, showing old price → new price. Very cheap ones say "check authenticity". Fills the gap where a listing got cheap after the hourly hunter saw it.
 - [x] **Tighter hat keywords** (2026-12-10). Cemetery Cross trucker → `cemetery`, CH Hollywood trucker → `hollywood` (no standalone `trucker`). Rows with keywords are now decided by keywords only; name words are a fallback for rows without keywords (and still feed the near-miss log). Keyword candidates in 30 days of listings: 196 → 38.
+- [x] **Alert restyle + sales tax** (2026-12-10). One alert format for the hourly hunter, daily post and backlog scan. Title: tier emoji, total cost, short piece name, 30% max offer and the cut it needs (e.g. "🎯 $1,769 · Horseshoe Floral Zip-Up · max $1,352 (−23%)"), linked to the listing; large photo; fields 🔍 Match, ⚠️ Check before offering, 💰 Max offer, 📊 Price, 🏷️ Listing (price + shipping + est. tax = total, days, drops), 💸 Resale; footer "Grailed · Chrome Hearts" with a timestamp. New `watchlist.csv` columns: `short_name` (alert titles) and `alert_note` (the part of the notes we want to see; `notes` stay for Claude). Price line and offer-target line are in the Actions log, not the alert. Sales tax added to costs, offers and tiers (see Offer math).
 - [ ] **One-time backlog scan** (`backlog.py`, run by hand with the "Backlog scan (one-time)" workflow). The hourly hunter only sees new listings, so watchlist pieces listed before it started were never checked. Reads `listings.csv` only (no Grailed requests): listings under 21 days use the hourly ratio (1.30), 21+ days the daily ratio (1.45). Claude confirms with the same saved answers. Posts one short header (counts and "Backlog listings have sat unsold. Check authenticity and condition carefully."), then one full hourly-style alert per listing (photo, offers, match note, labels, days listed): check authenticity first, then possible deals, then offer targets, each furthest under its price line first. Goes to the `BACKLOG_WEBHOOK_URL` secret's channel (falls back to `DEALS_WEBHOOK_URL`), about 2.5 s apart and waiting whenever Discord's rate-limit headers or a 429 say so. What it posts is saved to `offer_targets_posted.csv`, so the daily post doesn't repeat it. Free dry run (2026-12-10): 68 keyword candidates before Claude.
 - [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords, the price line (80% ratio / usual_low) and the offer-target ratios. Move offer targets to their own channel if they crowd out possible deals.
 
@@ -184,14 +185,18 @@ Every bot reads our data and posts only what we need, never raw collected data.
 ## Offer math
 
 ```
+total cost        = price + seller's shipping + sales tax
+sales tax         = tax rate × price (+ tax rate × shipping, if TAX_SHIPPING)
 net after selling = sold price − Grailed fees − our shipping when we resell
 max total cost    = net after selling ÷ (1 + target return)
-max offer         = max total cost − the seller's shipping charge to us
+max offer         = (max total cost − shipping − tax on shipping) ÷ (1 + tax rate)
 ```
 
-Grailed's seller fees ([fees](https://support.grailed.com/hc/en-us/articles/30282580172045-What-are-the-fees), [payment processing](https://support.grailed.com/hc/en-us/articles/30299544492301-Does-Grailed-charge-a-payment-processing-fee), checked 2026-12-09): 9% commission on sales of $120 and up (6%, minimum $1.99, under $120), plus 3.49% + $0.49 US payment processing. Grailed says fees can change; they're in `config.py`. Sales tax a buyer may pay is not included.
+Grailed's seller fees ([fees](https://support.grailed.com/hc/en-us/articles/30282580172045-What-are-the-fees), [payment processing](https://support.grailed.com/hc/en-us/articles/30299544492301-Does-Grailed-charge-a-payment-processing-fee), checked 2026-12-09): 9% commission on sales of $120 and up (6%, minimum $1.99, under $120), plus 3.49% + $0.49 US payment processing. Grailed says fees can change; they're in `config.py`.
 
-Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shipping → keep **$684.59**. For a 30% return on what you pay, pay at most $684.59 ÷ 1.3 = $526 in total; if the seller charges $15 shipping, offer up to **$511**. Offers are rounded down to whole dollars.
+Sales tax is part of what we pay: `SALES_TAX_RATE` in `config.py` (a 7% placeholder until we set our real state + county rate) on the item price, and on shipping too when `TAX_SHIPPING` is on (placeholder: on). The max offer leaves room for it, and the price tiers (price line, offer-target line) compare against the total **with** tax, so the 30% / 25% returns hold after tax.
+
+Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shipping → keep **$684.59**. For a 30% return on what you pay, pay at most $684.59 ÷ 1.3 = $526.61 in total. If the seller charges $15 shipping and tax is 7% on price and shipping: ($526.61 − $15 − $1.05) ÷ 1.07 → offer up to **$477** (total $526.44). With no tax it would be $511. Offers are rounded down to whole dollars.
 
 "Return" here means profit as a share of what you **pay**, not of the sale price.
 

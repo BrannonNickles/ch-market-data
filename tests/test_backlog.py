@@ -85,22 +85,24 @@ def test_header_then_one_full_alert_each_in_order():
     assert "1 check authenticity · 2 possible deals · 1 offer targets" in head["content"]
     assert [a["embeds"][0]["url"].rsplit("/", 1)[1] for a in alerts] == ["2", "4", "1", "3"]
     titles = [a["embeds"][0]["title"] for a in alerts]
-    assert titles[0].startswith("⚠️ Check authenticity")
-    assert titles[1].startswith("Possible deal") and titles[3].startswith("🎯 Offer target")
+    assert titles[0].startswith("⚠️ ")
+    assert titles[1].startswith("🟢 ") and titles[3].startswith("🎯 ")
     e = alerts[1]["embeds"][0]
     assert e["image"]["url"].endswith("/4")  # photo
     names = [f["name"] for f in e["fields"]]
-    assert {"Suggested max offer", "Match", "Price line", "Listed"} <= set(names)
+    assert {"🔍 Match", "💰 Max offer", "📊 Price", "🏷️ Listing", "💸 Resale"} <= set(names)
+    listing_field = next(f["value"] for f in e["fields"] if f["name"] == "🏷️ Listing")
+    assert listing_field.endswith("\n9 days listed")
 
 
-def test_old_listing_alert_uses_daily_ratio():
+def test_old_listing_alert_uses_daily_ratio(capsys):
     total = between_ratios()
     old = row(2, total - 15, listed="2026-11-01")
     _, sent, _ = run(listings_of(old))
     e = sent[1]["embeds"][0]
-    assert e["title"].startswith("🎯 Offer target")
-    line = next(f["value"] for f in e["fields"] if f["name"] == "Offer-target line")
-    assert line == f"${watchlist.offer_target_line(sweats(), config.OFFER_TARGET_RATIO_DAILY):,.0f}"
+    assert e["title"].startswith("🎯 ")
+    line = f"offer-target line ${watchlist.offer_target_line(sweats(), config.OFFER_TARGET_RATIO_DAILY):,.0f}"
+    assert line in capsys.readouterr().out  # the line used is in the Actions log, not the alert
 
 
 def test_failed_send_is_not_recorded_as_posted():

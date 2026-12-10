@@ -93,7 +93,7 @@ def optional_number(text):
 
 def price_line(row):
     """
-    The most a listing (price + shipping) can cost and still be a possible deal:
+    The most a listing (price + shipping + tax) can cost and still be a possible deal:
     the lower of 80% of typical and usual_low (just 80% of typical when usual_low is blank).
     Offer math still uses the typical price; this only decides what's worth a look.
     """
@@ -106,14 +106,14 @@ def price_line(row):
 def offer_target_line(row, ratio):
     """
     The top of the "offer target" range: ratio x the most we could pay in total
-    (price + shipping) for a 30% return. ratio is OFFER_TARGET_RATIO_HOURLY or _DAILY.
+    (price + shipping + tax) for a 30% return. ratio is OFFER_TARGET_RATIO_HOURLY or _DAILY.
     """
     return ratio * offers.max_total_cost(row["typical"], config.OFFER_TARGET_RETURN)
 
 
 def price_tier(total, row, ratio):
     """
-    Where a total (price + shipping) falls for one row:
+    Where a total (price + shipping + tax) falls for one row:
       "deal"          at or under the price line
       "offer target"  above the price line, at or under the offer-target line
       None            above both
@@ -148,7 +148,9 @@ def load_watchlist(path=None):
                 "usual_low": optional_number(r.get("usual_low")),
                 "usual_high": optional_number(r.get("usual_high")),
                 "checked_on": (r.get("checked_on") or "").strip(),
-                "notes": (r.get("notes") or "").strip(),
+                "notes": (r.get("notes") or "").strip(),  # for Claude (and us)
+                "short_name": (r.get("short_name") or "").strip() or r["name"].strip(),  # alert titles
+                "alert_note": (r.get("alert_note") or "").strip(),  # the part of the notes shown in alerts
                 "keywords": keywords,
                 "name_words": name_words(r["name"]),
                 # A "+" keyword means "only these exact combinations count".
@@ -178,8 +180,8 @@ def shares_a_word(row, title):
 
 
 def total_price(listing):
-    """What we'd pay: asking price plus the seller's US shipping."""
-    return float(listing["price"]) + float(listing.get("shipping") or 0)
+    """What we'd pay in total: asking price + the seller's US shipping + sales tax."""
+    return offers.total_cost(float(listing["price"]), float(listing.get("shipping") or 0))
 
 
 def prefilter(listings, rows, ratio=None):

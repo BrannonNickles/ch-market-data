@@ -263,49 +263,66 @@ def match(name, confidence="high", flag=""):
     return {"watchlist_name": name, "confidence": confidence, "reason": "title and photo match", "flag": flag}
 
 
-def test_alert_label_deal_vs_check_authenticity():
+def fields_of(embed):
+    return {f["name"]: f["value"] for f in embed["fields"]}
+
+
+def test_alert_tier_emoji_colour_and_no_suggestion_line():
     row = rows_by_name()["CH Hollywood Patch Trucker Hat"]
     deal = hunt.build_alert(listing("Hollywood trucker", 250), row, match(row["name"]))
-    assert deal["title"].startswith("Possible deal")
+    assert deal["title"].startswith("🟢 ") and deal["color"] == hunt.DEAL_COLOR
     fake = hunt.build_alert(listing("Hollywood trucker", 135), row, match(row["name"]))  # 150 = 40% of 375
-    assert fake["title"].startswith("⚠️ Check authenticity")
-    assert "deal" not in fake["title"].lower()
-    assert all(e["footer"]["text"] == "Suggestion only, no offer has been sent." for e in (deal, fake))
+    assert fake["title"].startswith("⚠️ ") and fake["color"] == hunt.AUTH_COLOR
+    assert "could be fake" in fields_of(fake)["⚠️ Check before offering"]
+    for e in (deal, fake):
+        assert e["footer"]["text"] == "Grailed · Chrome Hearts" and e["timestamp"]
+        assert "Suggestion only" not in json.dumps(e)
 
 
-def test_alert_shows_usual_range_and_price_line_but_offers_use_typical():
+def test_alert_title_fields_and_photo():
     row = rows_by_name()["Horseshoe Old English Sweatpants"]
-    embed = hunt.build_alert(listing("Horseshoe sweatpants", 400, category="bottoms"), row, match(row["name"]))
-    fields = {f["name"]: f["value"] for f in embed["fields"]}
-    assert fields["Usually sells"] == "$488 – $907"
-    assert fields["Price line"] == "$488"  # usual_low beats 80% of $741 ($593)
-    # Offers come from the $741 typical price, not the usual range.
-    assert f"${offers.max_offer(741, 0.30, 15):,}" in fields["Suggested max offer"]
+    l = listing("Horseshoe sweatpants", 560, category="bottoms")
+    target = hunt.build_alert(l, row, match(row["name"]))
+    # $741 typical, $15 shipping (no tax in this test): 30% max offer $471 = 16% under the $560 asking price.
+    assert target["title"] == "🎯 $575 · Horseshoe Sweatpants · max $471 (−16%)"
+    assert target["url"] == l["url"] and target["color"] == hunt.OFFER_TARGET_COLOR
+    assert target["image"] == {"url": l["photo_url"]} and "thumbnail" not in target
+    assert [f["name"] for f in target["fields"]] == [
+        "🔍 Match", "⚠️ Check before offering", "💰 Max offer", "📊 Price", "🏷️ Listing", "💸 Resale"]
+    f = fields_of(target)
+    assert f["💰 Max offer"] == "**30%: $471 · 25%: $491**"
+    assert f["📊 Price"] == "Typical $741 · usually $488–$907 · 22% under"
+    assert f["🏷️ Listing"] == "$560 + $15 ship + $0 est. tax = **$575**"
+    fees, ship, kept = offers.resale(741)
+    assert f["💸 Resale"] == f"Selling at $741: ~${fees:,.0f} Grailed fees + $15 shipping, ${kept:,.0f} kept"
+    assert f["⚠️ Check before offering"] == row["alert_note"]  # only the user-facing note
+    assert "sold last 12 months" not in json.dumps(target)  # Claude-only parts of the notes stay out
+    inline = {x["name"]: x["inline"] for x in target["fields"]}
+    assert inline["💰 Max offer"] and inline["📊 Price"] and not inline["🏷️ Listing"]
 
-    hat = rows_by_name()["CH Hollywood Patch Trucker Hat"]  # no usual range: no "Usually sells" field
-    fields = {f["name"]: f["value"] for f in hunt.build_alert(listing("Hollywood trucker", 250), hat, match(hat["name"]))["fields"]}
-    assert "Usually sells" not in fields and fields["Price line"] == "$300"
+
+def test_price_and_offer_target_lines_go_to_the_log_not_the_alert(capsys):
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]
+    embed = hunt.build_alert(listing("Horseshoe sweatpants", 560, category="bottoms"), row, match(row["name"]))
+    text = json.dumps(embed)
+    assert "Price line" not in text and "Offer-target line" not in text
+    out = capsys.readouterr().out
+    assert "price line $488" in out
+    assert f"offer-target line ${1.30 * offers.max_total_cost(741, 0.30):,.0f}" in out
 
 
-def test_offer_target_alert_is_labelled_and_coloured_differently():
+def test_asking_under_max_offer_says_so():
     row = rows_by_name()["Horseshoe Old English Sweatpants"]
     deal = hunt.build_alert(listing("Horseshoe sweatpants", 450, category="bottoms"), row, match(row["name"]))
-    target = hunt.build_alert(listing("Horseshoe sweatpants", 560, category="bottoms"), row, match(row["name"]))
-    assert deal["title"].startswith("Possible deal") and deal["color"] == hunt.DEAL_COLOR
-    assert target["title"].startswith("🎯 Offer target") and target["color"] == hunt.OFFER_TARGET_COLOR
-    assert "deal" not in target["title"].lower()
-    fields = {f["name"]: f["value"] for f in target["fields"]}
-    # $741 typical, $15 shipping: 30% max offer $471, 25% max offer $491; asking $560.
-    assert "asking is $89 above" in fields["Suggested max offer"]
-    assert "asking is $69 above" in fields["Suggested max offer"]
-    assert fields["Offer-target line"] == f"${1.30 * offers.max_total_cost(741, 0.30):,.0f}"
-    assert "Offer-target line" not in {f["name"] for f in deal["fields"]}
+    assert deal["title"] == "🟢 $465 · Horseshoe Sweatpants · max $471 (asking ≤ max)"
 
 
-def test_asking_vs_offer_wording():
-    assert offers.asking_vs_offer(560, 471) == "asking is $89 above (16% cut needed)"
-    assert offers.asking_vs_offer(300, 321) == "asking is $21 under"
-    assert offers.asking_vs_offer(321, 321) == "asking is right at it"
+def test_listing_extras_and_no_check_field_when_nothing_to_check():
+    row = rows_by_name()["CH Hollywood Patch Trucker Hat"]  # no alert note
+    e = hunt.build_alert(listing("Hollywood trucker", 250), row, match(row["name"]), listing_extras=["23 days listed", "1 drop"])
+    f = fields_of(e)
+    assert "⚠️ Check before offering" not in f
+    assert f["🏷️ Listing"].endswith("\n23 days listed · 1 drop")
 
 
 def test_alert_never_contains_seller_details():
@@ -318,10 +335,11 @@ def test_alert_never_contains_seller_details():
 def test_flag_and_notes_reach_the_alert():
     row = rows_by_name()["Paper Chain T-Bar Wallet Chain"]
     l = listing("paper chain necklace", 1000, category="jewelry")
-    embed = hunt.build_alert(l, row, match(row["name"], flag="18 inch chain; price varies by length"))
-    values = " ".join(f["value"] for f in embed["fields"])
-    assert "18 inch chain" in values
-    assert "price varies by length" in values
+    embed = hunt.build_alert(l, row, match(row["name"], flag="18 inch chain"))
+    check = fields_of(embed)["⚠️ Check before offering"]
+    assert "18 inch chain" in check                       # Claude's flag
+    assert "Price varies by length" in check              # the row's alert note
+    assert "Grailed files wallet chains" not in check     # not the notes meant for Claude
 
 
 def test_hunter_listing_has_no_seller_fields():

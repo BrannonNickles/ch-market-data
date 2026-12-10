@@ -87,7 +87,7 @@ WATCHLIST_CATEGORIES = {
 }
 
 # Pre-filter (free, no AI). A listing goes to Claude only if:
-DEAL_MAX_RATIO = 0.80  # price + US shipping is at most 80% of the typical sold price (or the row's usual_low, if lower), and
+DEAL_MAX_RATIO = 0.80  # price + US shipping + sales tax is at most 80% of the typical sold price (or the row's usual_low, if lower), and
 NAME_WORD_SHARE = 0.6  # its title has any one of its keywords (rows with no keywords: 60% of the name words).
 # Words left out of name matching (they're in almost every title).
 NAME_FILLER_WORDS = {"ch", "chrome", "hearts", "silver", "the", "with", "of", "and"}
@@ -123,6 +123,14 @@ HUNT_STATE_FILE = "state/hunt_state.json"  # kept between runs by GitHub's cache
 # Claude: cheapest model that does the job well (see CLAUDE.md).
 MATCH_MODEL = "claude-haiku-5-5"
 MATCH_CONFIDENCE_KEEP = {"high", "medium"}  # "low" and "none" are dropped
+
+# ---------------------------------------------------------------------------
+# Sales tax we pay when we buy. PLACEHOLDER: set SALES_TAX_RATE to your state +
+# county rate, and TAX_SHIPPING to whether your state taxes shipping charges.
+# Tax is part of our total cost, so it lowers the max offer and is counted in
+# the price tiers (the 30% / 25% returns stay true after tax).
+SALES_TAX_RATE = 0.07  # placeholder, e.g. 0.07 = 7%
+TAX_SHIPPING = True  # placeholder: True also taxes the seller's shipping charge (the cautious choice)
 
 # ---------------------------------------------------------------------------
 # Offer math. Grailed's seller fees, from Grailed's help pages, checked 2026-12-09:

@@ -29,7 +29,7 @@ import argparse
 import json
 import sys
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import alerts
@@ -126,69 +126,95 @@ def fetch_newest(client, since_ts):
 # Step 4: the alert
 # ---------------------------------------------------------------------------
 
-def build_alert(listing, row, match, ratio=None):
-    """
-    The Discord message for one match. Built only from this one listing's
-    public details and our own numbers (never seller details, never files).
+TIER_EMOJI = {"deal": "🟢", "offer target": "🎯", "auth": "⚠️"}
 
-    Three labels, each its own colour:
-      "Possible deal"          at or under the row's price line (green)
-      "🎯 Offer target"        above the price line but within OFFER_TARGET_RATIO_HOURLY
-                               of the 30% max total: worth an offer, not a steal (blue)
-      "⚠️ Check authenticity"  at or under AUTH_CHECK_RATIO of typical: could be fake (orange)
-    ratio: the offer-target ratio to use (default the hourly one; the backlog
-    scan passes the daily one for listings that have sat 21+ days).
-    """
-    target_ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
+
+def alert_tier(listing, row, ratio=None):
+    """'auth', 'deal' or 'offer target' for an alert (very cheap deals become 'auth')."""
+    ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
     total = watchlist.total_price(listing)
-    ratio = total / row["typical"]
-    check_auth = ratio <= config.AUTH_CHECK_RATIO
-    tier = watchlist.price_tier(total, row, target_ratio)
-    if check_auth:
-        label, color = "⚠️ Check authenticity", AUTH_COLOR
-    elif tier == "offer target":
-        label, color = "🎯 Offer target", OFFER_TARGET_COLOR
-    else:
-        label, color = "Possible deal", DEAL_COLOR
+    if total <= config.AUTH_CHECK_RATIO * row["typical"]:
+        return "auth"  # could be fake: flag it, never call it a deal (CLAUDE.md)
+    return watchlist.price_tier(total, row, ratio) or "offer target"
 
-    offer_lines = []
-    for target in config.TARGET_RETURNS:
-        cap = offers.max_total_cost(row["typical"], target)
-        offer = offers.max_offer(row["typical"], target, listing["shipping"])
-        offer_lines.append(f"{target:.0%} return: offer up to **${offer:,}** (${cap:,.0f} total with shipping); "
-                           f"{offers.asking_vs_offer(listing['price'], offer)}")
 
-    fields = [
-        {"name": "Price", "value": f"${listing['price']:,.0f} + ${listing['shipping']:,.0f} shipping = ${total:,.0f}", "inline": True},
-        {"name": "Typical sold (Chromepedia)", "value": f"${row['typical']:,.0f} (checked {row['checked_on']})", "inline": True},
-        {"name": "Under typical", "value": f"{1 - ratio:.0%} under", "inline": True},
-        {"name": "Suggested max offer", "value": "\n".join(offer_lines), "inline": False},
-        {"name": "Match", "value": f"{row['name']} ({match['confidence']}): {match['reason']}"[:1024], "inline": False},
-    ]
-    # Right after "Under typical": Chromepedia's usual range (when we have it) and the price line used.
-    extra = [{"name": "Price line", "value": f"${watchlist.price_line(row):,.0f}", "inline": True}]
-    if tier == "offer target":
-        extra.append({"name": "Offer-target line",
-                      "value": f"${watchlist.offer_target_line(row, target_ratio):,.0f}", "inline": True})
-    if row.get("usual_low") is not None and row.get("usual_high") is not None:
-        extra.insert(0, {"name": "Usually sells", "value": f"${row['usual_low']:,.0f} – ${row['usual_high']:,.0f}", "inline": True})
-    fields[3:3] = extra
+def money(x):
+    return f"${x:,.0f}"
+
+
+def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
+    """
+    The Discord alert for one match (shared by the hourly hunter, the daily post
+    and the backlog scan). Built only from this one listing's public details and
+    our own numbers: never seller details, never files.
+
+    Title: tier emoji, total cost, short piece name, and the 30% max offer with
+    the cut it would need from the asking price, linked to the listing.
+    Colour by tier: green possible deal, blue offer target, orange check authenticity.
+    ratio: the offer-target ratio (default hourly; the daily post and the backlog
+    scan pass the daily one for listings that have sat 21+ days).
+    listing_extras: short bits for the Listing field, e.g. "23 days", "1 drop".
+    The price line and offer-target line go to the Actions log, not the alert.
+    """
+    ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
+    price, shipping = float(listing["price"]), float(listing.get("shipping") or 0)
+    tax = offers.sales_tax(price, shipping)
+    total = watchlist.total_price(listing)
+    tier = alert_tier(listing, row, ratio)
+    color = {"deal": DEAL_COLOR, "offer target": OFFER_TARGET_COLOR, "auth": AUTH_COLOR}[tier]
+
+    offer30, offer25 = (offers.max_offer(row["typical"], r, shipping) for r in config.TARGET_RETURNS)
+    cut = offers.cut_needed(price, offer30)
+    vs_ask = f"−{cut:.0%}" if cut > 0 else "asking ≤ max"
+    title = f"{TIER_EMOJI[tier]} {money(total)} · {row['short_name']} · max {money(offer30)} ({vs_ask})"
+
+    checks = []
+    if tier == "auth":
+        checks.append(f"At {total / row['typical']:.0%} of the typical price this could be fake. "
+                      "Check authenticity before anything else.")
     if match.get("flag"):
-        fields.append({"name": "Check before offering", "value": match["flag"][:1024], "inline": False})
-    if row["notes"]:
-        fields.append({"name": "Notes", "value": row["notes"][:1024], "inline": False})
-    if check_auth:
-        fields.append({"name": "Why the warning", "value": f"At {ratio:.0%} of the typical price this could be fake. Check it carefully before anything else.", "inline": False})
+        checks.append(match["flag"])
+    if row.get("alert_note"):
+        checks.append(row["alert_note"])
+
+    under = 1 - total / row["typical"]
+    price_bits = [f"Typical {money(row['typical'])}"]
+    if row.get("usual_low") is not None and row.get("usual_high") is not None:
+        price_bits.append(f"usually {money(row['usual_low'])}–{money(row['usual_high'])}")
+    price_bits.append(f"{under:.0%} under" if under >= 0 else f"{-under:.0%} over")
+
+    listing_text = f"{money(price)} + {money(shipping)} ship + {money(tax)} est. tax = **{money(total)}**"
+    if listing_extras:
+        listing_text += "\n" + " · ".join(listing_extras)
+
+    fees, resale_ship, kept = offers.resale(row["typical"])
+    fields = [{"name": "🔍 Match", "value": f"{row['name']} ({match['confidence']}): {match['reason']}"[:1024],
+               "inline": False}]
+    if checks:
+        fields.append({"name": "⚠️ Check before offering", "value": "\n".join(checks)[:1024], "inline": False})
+    fields += [
+        {"name": "💰 Max offer", "value": f"**30%: {money(offer30)} · 25%: {money(offer25)}**", "inline": True},
+        {"name": "📊 Price", "value": " · ".join(price_bits), "inline": True},
+        {"name": "🏷️ Listing", "value": listing_text, "inline": False},
+        {"name": "💸 Resale", "value": f"Selling at {money(row['typical'])}: ~{money(fees)} Grailed fees + "
+                                      f"{money(resale_ship)} shipping, {money(kept)} kept", "inline": False},
+    ]
+
+    # Actions log only: the lines that decided the tier.
+    print(f"  alert: {money(total)} | {listing['title']} | {row['name']}: {tier}, "
+          f"price line {money(watchlist.price_line(row))}, "
+          f"offer-target line {money(watchlist.offer_target_line(row, ratio))} (ratio {ratio})")
 
     embed = {
-        "title": f"{label}: {listing['title']}"[:256],
+        "title": title[:256],
         "url": listing["url"],
         "color": color,
         "fields": fields,
-        "footer": {"text": "Suggestion only, no offer has been sent."},
+        "footer": {"text": "Grailed · Chrome Hearts"},
+        "timestamp": (now or datetime.now(timezone.utc)).isoformat(),
     }
-    if listing["photo_url"]:
-        embed["image"] = {"url": listing["photo_url"]}
+    if listing.get("photo_url"):
+        embed["image"] = {"url": listing["photo_url"]}  # large photo under the fields
     return embed
 
 
@@ -245,7 +271,7 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
             embed = build_alert(listing, row, m)
             send_fn(embed)
             sent += 1
-            targets += "Offer target" in embed["title"]
+            targets += embed["color"] == OFFER_TARGET_COLOR
         else:
             # Log only (Actions log), never Discord: lets us see what Claude turned down and why.
             checked_vs = row["name"] if row else ", ".join(r["name"] for r in maybe)

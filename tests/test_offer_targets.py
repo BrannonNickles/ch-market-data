@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import config
+import hunt
 import offer_targets
 import watchlist
 
@@ -97,7 +98,7 @@ def test_only_the_offer_target_range_with_the_daily_ratio():
     _, sent, _ = run(listings)
     assert sorted(ids(sent)) == ["2", "3", "5"]
     e = next(e for e in alerts_in(sent) if e["url"].endswith("/5"))
-    assert e["title"].startswith("🎯 Offer target")  # labelled with the daily ratio, not the hourly one
+    assert e["color"] == hunt.OFFER_TARGET_COLOR  # an offer target at the daily ratio (over the hourly one)
 
 
 def test_header_then_full_alerts_sorted_by_days_listed():
@@ -106,14 +107,12 @@ def test_header_then_full_alerts_sorted_by_days_listed():
     assert sent[0] == {"content": "**Daily:** 🎯 2 offer targets new or price-dropped"}
     assert ids(sent) == ["2", "1"]  # 131 days before 30 days
     e = alerts_in(sent)[0]
-    assert e["title"].startswith("🎯 Offer target") and e["image"]["url"].endswith("/2")  # hourly format, with photo
+    assert e["title"] == "🎯 $575 · Horseshoe Sweatpants · max $471 (−16%)"  # shared format
+    assert e["image"]["url"].endswith("/2")  # with photo
     f = fields(e)
-    assert f["Price"] == "$560 + $15 shipping = $575"
-    assert f["Listed"] == "131 days, 1 price drop"
-    assert f["Why it's posted"] == "new to the offer-target list"
-    assert "offer up to **$471**" in f["Suggested max offer"] and "asking is $89 above" in f["Suggested max offer"]
-    assert "Match" in f and "Offer-target line" in f
-    assert fields(alerts_in(sent)[1])["Listed"] == "30 days, 2 price drops"
+    assert f["🏷️ Listing"] == "$560 + $15 ship + $0 est. tax = **$575**\n131 days listed · 1 drop · new offer target"
+    assert f["💰 Max offer"] == "**30%: $471 · 25%: $491**"
+    assert fields(alerts_in(sent)[1])["🏷️ Listing"].endswith("30 days listed · 2 drops · new offer target")
     assert "999001" not in json.dumps(sent)  # never seller details
 
 
@@ -125,8 +124,8 @@ def test_second_day_posts_only_new_or_dropped_and_counts_the_rest():
     listings.update(listings_of(row(3)))
     summary, sent, claude = run(listings, today=date(2026, 12, 11))
     assert sorted(ids(sent)) == ["2", "3"]
-    why = {e["url"].rsplit("/", 1)[1]: fields(e)["Why it's posted"] for e in alerts_in(sent)}
-    assert why == {"2": "dropped from $575", "3": "new to the offer-target list"}
+    why = {e["url"].rsplit("/", 1)[1]: fields(e)["🏷️ Listing"].rsplit(" · ", 1)[1] for e in alerts_in(sent)}
+    assert why == {"2": "dropped from $575", "3": "new offer target"}
     assert "plus 1 offer targets still listed" in sent[0]["content"]
     assert claude.asked == [["3"]]  # 1 and 2 were answered yesterday: not asked again
 
@@ -207,11 +206,9 @@ def test_drop_into_deal_range_comes_first():
     assert sent[0]["content"] == "**Daily:** 🟢 1 dropped into deal range · 🎯 1 offer targets new or price-dropped"
     assert ids(sent) == ["1", "2"]
     deal = alerts_in(sent)[0]
-    assert deal["title"].startswith("Possible deal")
+    assert deal["title"].startswith("🟢 ")
     f = fields(deal)
-    assert f["Price drop"] == "$600 → $450 today"
-    assert f["Listed"] == "9 days, 1 price drop"
-    assert f["Price line"] == "$488"
+    assert f["🏷️ Listing"].endswith("\n9 days listed · 1 drop · dropped $600 → $450 today")
 
 
 def test_drop_that_stays_above_the_price_line_is_not_in_the_deal_section():
@@ -234,8 +231,8 @@ def test_very_cheap_drop_says_check_authenticity():
     listings = listings_of(row(1, price=250, listed="2026-12-01"))  # $265 <= 40% of $741
     _, sent, _ = run(listings, drops={"1": 600.0})
     e = alerts_in(sent)[0]
-    assert e["title"].startswith("⚠️ Check authenticity")
-    assert "Why the warning" in fields(e)
+    assert e["title"].startswith("⚠️ ") and e["color"] == hunt.AUTH_COLOR
+    assert "could be fake" in fields(e)["⚠️ Check before offering"]
 
 
 def test_price_drops_are_read_from_todays_price_changes(tmp_path):

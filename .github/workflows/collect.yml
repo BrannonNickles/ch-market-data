@@ -39,6 +39,16 @@ jobs:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: python run_all.py
 
+      # Daily "Offer targets" post to the deals channel: reads the data the
+      # collect just saved (no Grailed requests), asks Claude only about
+      # listings it hasn't seen, and posts only new or price-dropped ones.
+      - name: Offer targets
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEALS_WEBHOOK_URL: ${{ secrets.DEALS_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }} # errors only
+        run: python offer_targets.py
+
       # Runs even if a collector failed, so the run log and any other
       # platform's data are still saved.
       - name: Save data to the repository

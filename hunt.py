@@ -11,6 +11,8 @@ ONE RUN (about 2-3 requests to Grailed, at most one request to Claude)
 4. Each confirmed match goes to the deals channel on Discord with the price,
    the typical price, how far under it is, and a suggested max offer
    (offers.py). Very cheap ones are labelled "Check authenticity", not deal.
+   Ones a bit above the price line are labelled "Offer target": not a
+   steal, but close enough to the max offer that an offer could work.
    Suggestions only: nothing is ever offered or sent to a seller.
 5. Remember what was handled, so the next run doesn't repeat it.
 
@@ -39,6 +41,7 @@ from collectors import grailed
 
 DEAL_COLOR = 0x2ECC71  # green
 AUTH_COLOR = 0xE67E22  # orange
+OFFER_TARGET_COLOR = 0x3498DB  # blue
 
 
 # ---------------------------------------------------------------------------
@@ -127,17 +130,30 @@ def build_alert(listing, row, match):
     """
     The Discord message for one match. Built only from this one listing's
     public details and our own numbers (never seller details, never files).
+
+    Three labels, each its own colour:
+      "Possible deal"          at or under the row's price line (green)
+      "🎯 Offer target"        above the price line but within OFFER_TARGET_RATIO_HOURLY
+                               of the 30% max total: worth an offer, not a steal (blue)
+      "⚠️ Check authenticity"  at or under AUTH_CHECK_RATIO of typical: could be fake (orange)
     """
     total = watchlist.total_price(listing)
     ratio = total / row["typical"]
     check_auth = ratio <= config.AUTH_CHECK_RATIO
-    label = "⚠️ Check authenticity" if check_auth else "Possible deal"
+    tier = watchlist.price_tier(total, row, config.OFFER_TARGET_RATIO_HOURLY)
+    if check_auth:
+        label, color = "⚠️ Check authenticity", AUTH_COLOR
+    elif tier == "offer target":
+        label, color = "🎯 Offer target", OFFER_TARGET_COLOR
+    else:
+        label, color = "Possible deal", DEAL_COLOR
 
     offer_lines = []
     for target in config.TARGET_RETURNS:
         cap = offers.max_total_cost(row["typical"], target)
         offer = offers.max_offer(row["typical"], target, listing["shipping"])
-        offer_lines.append(f"{target:.0%} return: offer up to **${offer:,}** (${cap:,.0f} total with shipping)")
+        offer_lines.append(f"{target:.0%} return: offer up to **${offer:,}** (${cap:,.0f} total with shipping); "
+                           f"{offers.asking_vs_offer(listing['price'], offer)}")
 
     fields = [
         {"name": "Price", "value": f"${listing['price']:,.0f} + ${listing['shipping']:,.0f} shipping = ${total:,.0f}", "inline": True},
@@ -148,6 +164,9 @@ def build_alert(listing, row, match):
     ]
     # Right after "Under typical": Chromepedia's usual range (when we have it) and the price line used.
     extra = [{"name": "Price line", "value": f"${watchlist.price_line(row):,.0f}", "inline": True}]
+    if tier == "offer target":
+        extra.append({"name": "Offer-target line",
+                      "value": f"${watchlist.offer_target_line(row, config.OFFER_TARGET_RATIO_HOURLY):,.0f}", "inline": True})
     if row.get("usual_low") is not None and row.get("usual_high") is not None:
         extra.insert(0, {"name": "Usually sells", "value": f"${row['usual_low']:,.0f} – ${row['usual_high']:,.0f}", "inline": True})
     fields[3:3] = extra
@@ -161,7 +180,7 @@ def build_alert(listing, row, match):
     embed = {
         "title": f"{label}: {listing['title']}"[:256],
         "url": listing["url"],
-        "color": AUTH_COLOR if check_auth else DEAL_COLOR,
+        "color": color,
         "fields": fields,
         "footer": {"text": "Suggestion only, no offer has been sent."},
     }
@@ -214,14 +233,16 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
     matches = match_fn(candidates, rows)
 
     # 4. Alerts, for confirmed matches still under the price line for the piece Claude picked.
-    sent, dropped = 0, 0
+    sent, dropped, targets = 0, 0, 0
     for listing, maybe in candidates:
         m = matches.get(listing["listing_id"])
         row = by_name.get(m["watchlist_name"]) if m else None
         why = drop_reason(listing, row, m)
         if why is None:
-            send_fn(build_alert(listing, row, m))
+            embed = build_alert(listing, row, m)
+            send_fn(embed)
             sent += 1
+            targets += "Offer target" in embed["title"]
         else:
             # Log only (Actions log), never Discord: lets us see what Claude turned down and why.
             checked_vs = row["name"] if row else ", ".join(r["name"] for r in maybe)
@@ -233,8 +254,8 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
     # 5. Remember. Next run starts from this run's start time (minus the overlap).
     state["last_run_ts"] = now_ts
     summary = {"listings": len(listings), "candidates": len(candidates), "near_misses": len(near_misses),
-               "alerts": sent, "dropped_by_ai": dropped, "requests": client.request_count}
-    print(f"alerts sent: {sent}, candidates dropped after Claude: {dropped}, Grailed requests: {client.request_count}")
+               "alerts": sent, "offer_targets": targets, "dropped_by_ai": dropped, "requests": client.request_count}
+    print(f"alerts sent: {sent} ({targets} offer targets), candidates dropped after Claude: {dropped}, Grailed requests: {client.request_count}")
     return summary
 
 
@@ -250,8 +271,10 @@ def drop_reason(listing, row, match):
         return f"Claude: {match['confidence']} confidence. {match['reason']}"
     if listing["category"] not in row["our_categories"]:
         return f"wrong category for {row['name']}. Claude: {match['reason']}"
-    if watchlist.total_price(listing) > watchlist.price_line(row):
-        return f"over {row['name']}'s ${watchlist.price_line(row):,.0f} price line. Claude: {match['reason']}"
+    if watchlist.price_tier(watchlist.total_price(listing), row, config.OFFER_TARGET_RATIO_HOURLY) is None:
+        return (f"over {row['name']}'s ${watchlist.price_line(row):,.0f} price line and "
+                f"${watchlist.offer_target_line(row, config.OFFER_TARGET_RATIO_HOURLY):,.0f} offer-target line. "
+                f"Claude: {match['reason']}")
     return None
 
 

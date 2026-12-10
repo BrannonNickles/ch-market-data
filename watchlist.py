@@ -18,6 +18,10 @@ Claude, this file checks it cheaply against every watchlist row:
                Example: Baby Fat, typical $1,298, usual_low $944. 80% is
                $1,038, so the line is $944: below that is cheaper than
                almost anyone pays, not just cheaper than average.
+               Listings a bit above the price line also pass, up to the
+               "offer target" line: OFFER_TARGET_RATIO_HOURLY (or _DAILY)
+               x the most we could pay in total for a 30% return. Those
+               become "Offer target" alerts instead of "Possible deal".
 
 Passes all three: a candidate (goes to Claude to confirm).
 Passes category and price, shares at least one word with the row, but not
@@ -33,6 +37,7 @@ import re
 from pathlib import Path
 
 import config
+import offers
 
 
 def normalize(text):
@@ -95,6 +100,28 @@ def price_line(row):
     return line
 
 
+def offer_target_line(row, ratio):
+    """
+    The top of the "offer target" range: ratio x the most we could pay in total
+    (price + shipping) for a 30% return. ratio is OFFER_TARGET_RATIO_HOURLY or _DAILY.
+    """
+    return ratio * offers.max_total_cost(row["typical"], config.OFFER_TARGET_RETURN)
+
+
+def price_tier(total, row, ratio):
+    """
+    Where a total (price + shipping) falls for one row:
+      "deal"          at or under the price line
+      "offer target"  above the price line, at or under the offer-target line
+      None            above both
+    """
+    if total <= price_line(row):
+        return "deal"
+    if total <= offer_target_line(row, ratio):
+        return "offer target"
+    return None
+
+
 def load_watchlist(path=None):
     """Read watchlist.csv. Returns only rows the hunter can use (priced and in scope)."""
     path = Path(path or config.WATCHLIST_CSV)
@@ -151,15 +178,18 @@ def total_price(listing):
     return float(listing["price"]) + float(listing.get("shipping") or 0)
 
 
-def prefilter(listings, rows):
+def prefilter(listings, rows, ratio=None):
     """
     Split listings into candidates and near misses.
 
     listings: dicts with listing_id, title, category, price, shipping (see hunt.py)
+    ratio:    offer-target ratio (default: the hourly one). A listing is cheap
+              enough for a row if it is a possible deal OR an offer target.
     Returns (candidates, near_misses):
       candidates:  [(listing, [rows it might be])]
       near_misses: [(listing, [rows it was cheap enough for])]
     """
+    ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
     candidates, near_misses = [], []
     for listing in listings:
         total = total_price(listing)
@@ -167,7 +197,7 @@ def prefilter(listings, rows):
         for row in rows:
             if listing["category"] not in row["our_categories"]:
                 continue
-            if total > price_line(row):
+            if price_tier(total, row, ratio) is None:
                 continue
             if words_match(row, listing["title"]):
                 matches.append(row)

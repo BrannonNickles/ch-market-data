@@ -123,17 +123,46 @@ def test_price_line_is_lower_of_80_percent_and_usual_low():
     assert watchlist.price_line(rows["CH Hollywood Patch Trucker Hat"]) == 300  # no usual_low: 80% of 375
 
 
-def test_usual_low_tightens_the_prefilter():
-    rows = list(rows_by_name().values())
-    # Baby Fat: $1,000 + $15 = $1,015 is under 80% of typical ($1,038) but over usual_low ($944).
+def test_usual_low_tightens_the_price_line():
+    row = rows_by_name()["Baby Fat Pendant"]
+    hourly = config.OFFER_TARGET_RATIO_HOURLY
+    # Baby Fat: $1,000 + $15 = $1,015 is under 80% of typical ($1,038) but over usual_low ($944),
+    # so it's no longer a possible deal; it's an offer target instead.
     over = listing("Chrome Hearts Baby Fat Pendant", 1000, category="jewelry", lid="1")
     at = listing("Chrome Hearts Baby Fat Pendant", 929, category="jewelry", lid="2")  # 929 + 15 = 944: at the line
-    candidates, _ = watchlist.prefilter([over, at], rows)
-    assert [l["listing_id"] for l, _ in candidates] == ["2"]
+    assert watchlist.price_tier(watchlist.total_price(at), row, hourly) == "deal"
+    assert watchlist.price_tier(watchlist.total_price(over), row, hourly) == "offer target"
 
+
+def test_offer_target_range_boundaries():
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]  # typical $741, price line $488
+    cap = offers.max_total_cost(741, 0.30)
+    hourly, daily = config.OFFER_TARGET_RATIO_HOURLY, config.OFFER_TARGET_RATIO_DAILY
+    assert (hourly, daily) == (1.30, 1.45)
+    assert watchlist.offer_target_line(row, hourly) == pytest.approx(1.30 * cap)
+    assert watchlist.price_tier(488, row, hourly) == "deal"
+    assert watchlist.price_tier(488.01, row, hourly) == "offer target"
+    assert watchlist.price_tier(1.30 * cap, row, hourly) == "offer target"  # at the line counts
+    assert watchlist.price_tier(1.30 * cap + 1, row, hourly) is None
+    assert watchlist.price_tier(1.30 * cap + 1, row, daily) == "offer target"  # daily reaches further
+    assert watchlist.price_tier(1.45 * cap + 1, row, daily) is None
+
+
+def test_ratio_comes_from_config(monkeypatch):
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]
+    listing_ = listing("Chrome Hearts Horseshoe Sweatpants", 600, category="bottoms")  # $615 total
+    assert watchlist.prefilter([listing_], [row])[0]  # 615 <= 1.30 x 487
+    monkeypatch.setattr(config, "OFFER_TARGET_RATIO_HOURLY", 1.0)
+    assert watchlist.prefilter([listing_], [row])[0] == []
+
+
+def test_drop_reason_uses_both_lines():
     row = rows_by_name()["Baby Fat Pendant"]
-    assert hunt.drop_reason(over, row, match(row["name"])).startswith("over Baby Fat Pendant's $944 price line")
-    assert hunt.drop_reason(at, row, match(row["name"])) is None
+    target = listing("Chrome Hearts Baby Fat Pendant", 1000, category="jewelry")  # offer target: alert
+    assert hunt.drop_reason(target, row, match(row["name"])) is None
+    pricey = listing("Chrome Hearts Baby Fat Pendant", 1300, category="jewelry")  # over both lines
+    assert hunt.drop_reason(pricey, row, match(row["name"])).startswith(
+        "over Baby Fat Pendant's $944 price line and $1,120 offer-target line")
 
 
 def test_apparel_keywords_need_a_design_word():
@@ -211,6 +240,27 @@ def test_alert_shows_usual_range_and_price_line_but_offers_use_typical():
     hat = rows_by_name()["CH Hollywood Patch Trucker Hat"]  # no usual range: no "Usually sells" field
     fields = {f["name"]: f["value"] for f in hunt.build_alert(listing("Hollywood trucker", 250), hat, match(hat["name"]))["fields"]}
     assert "Usually sells" not in fields and fields["Price line"] == "$300"
+
+
+def test_offer_target_alert_is_labelled_and_coloured_differently():
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]
+    deal = hunt.build_alert(listing("Horseshoe sweatpants", 450, category="bottoms"), row, match(row["name"]))
+    target = hunt.build_alert(listing("Horseshoe sweatpants", 560, category="bottoms"), row, match(row["name"]))
+    assert deal["title"].startswith("Possible deal") and deal["color"] == hunt.DEAL_COLOR
+    assert target["title"].startswith("🎯 Offer target") and target["color"] == hunt.OFFER_TARGET_COLOR
+    assert "deal" not in target["title"].lower()
+    fields = {f["name"]: f["value"] for f in target["fields"]}
+    # $741 typical, $15 shipping: 30% max offer $471, 25% max offer $491; asking $560.
+    assert "asking is $89 above" in fields["Suggested max offer"]
+    assert "asking is $69 above" in fields["Suggested max offer"]
+    assert fields["Offer-target line"] == f"${1.30 * offers.max_total_cost(741, 0.30):,.0f}"
+    assert "Offer-target line" not in {f["name"] for f in deal["fields"]}
+
+
+def test_asking_vs_offer_wording():
+    assert offers.asking_vs_offer(560, 471) == "asking is $89 above (16% cut needed)"
+    assert offers.asking_vs_offer(300, 321) == "asking is $21 under"
+    assert offers.asking_vs_offer(321, 321) == "asking is right at it"
 
 
 def test_alert_never_contains_seller_details():
@@ -331,7 +381,7 @@ def test_full_run_alerts_once_and_remembers(capsys):
     state = {"last_run_ts": None, "handled": {}}
     summary = hunt.run(client=FakeGrailed(hits), match_fn=fake_match, send_fn=sent.append,
                        state=state, today=date(2026, 12, 10), now_ts=1_800_000_000)
-    assert summary["alerts"] == 1 and summary["dropped_by_ai"] == 1
+    assert summary["alerts"] == 1 and summary["dropped_by_ai"] == 1 and summary["offer_targets"] == 0
     assert sent[0]["url"] == "https://www.grailed.com/listings/1"
     assert "999001" not in json.dumps(sent)
     out = capsys.readouterr().out

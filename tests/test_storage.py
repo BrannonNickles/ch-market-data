@@ -233,3 +233,13 @@ def test_older_listing_is_never_a_relist_of_a_newer_one():
     storage.apply_results(listings, "grailed", result(gone=["200"]), "2026-12-09")
     assert storage.flag_relists(listings, "2026-12-09") == 0
     assert listings[("grailed", "200")]["status"] == "gone"
+
+
+def test_shipping_is_saved_and_updated_but_not_wiped_by_a_lookup_without_it():
+    listings = {}
+    storage.apply_results(listings, "grailed", result([make_row(1, shipping=15.0)]), "2026-12-09")
+    assert listings[("grailed", "1")]["shipping"] == 15.0
+    storage.apply_results(listings, "grailed", result(updates={"1": {"last_price": 500.0, "shipping": 20.0}}), "2026-12-10")
+    assert listings[("grailed", "1")]["shipping"] == 20.0
+    storage.apply_results(listings, "grailed", result(updates={"1": {"last_price": 500.0}}), "2026-12-11")
+    assert listings[("grailed", "1")]["shipping"] == 20.0

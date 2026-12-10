@@ -60,6 +60,7 @@ Every collector saves listings in the same shape, whatever the platform, in `dat
 | `condition` | `gently_used` | |
 | `seller_id` | `999001` | used to spot relists |
 | `last_price` | `1139.00` | latest asking price (USD); for a finished listing, its final asking price |
+| `shipping` | `15.00` | the seller's US shipping charge (USD), refreshed daily; blank if they don't ship to the US |
 | `first_price` | `1200.00` | earliest known asking price, never overwritten |
 | `price_drops` | `1` | times the asking price went down |
 | `status` | `active` / `sold` / `removed` / `relisted` / `gone` | see below |
@@ -131,7 +132,10 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Wallet chain category check** (2026-12-10). Grailed files Chrome Hearts wallet chains under both Jewelry (collected) and Wallets (not collected): 169 of 333 active ones are in Wallets. Adding Wallets would add about 7 listings a day, about 1 of them a wallet chain. Decided 2026-12-10: not added.
 - [ ] **Red-flag check on each deal.** A second Claude step looks at the title, description, photos and public seller stats (feedback count, account age, listing count; never seller names or IDs). It lists warning signs and the exact photos or questions to ask the seller. It never says an item is authentic.
 - [x] **Watchlist apparel + usual range** (2026-12-10). Six high-volume hoodies, sweatshirts, tees and sweatpants added (19 rows, 17 used). New `usual_low` / `usual_high` columns hold Chromepedia's "most sales land between" range. A listing is a possible deal only at or under the lower of 80% of typical and `usual_low` (80% of typical when blank). Offer math still uses the typical price.
-- [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords and the price line (80% ratio / usual_low).
+- [x] **Hourly offer-target tier** (2026-12-10). A confirmed match above its price line but with a total at or under `OFFER_TARGET_RATIO_HOURLY` (1.30) × the 30%-return max total gets a blue "🎯 Offer target" alert instead of "Possible deal", showing how far the asking price is above each max offer.
+- [x] **Daily "Offer targets" post** (`offer_targets.py`, 2026-12-10). Runs after the daily collect, no Grailed requests. Watchlist pieces listed 21+ days with at least one price drop, total within `OFFER_TARGET_RATIO_DAILY` (1.45) × the 30% max total, sorted by days listed, with link, price, drops, days listed and both max offers. Posts only new or newly price-dropped listings plus a "plus N still listed" line, and nothing on days with no changes. Claude is asked about each listing once (answers kept in `data/watchlist_matches.csv`; what was posted in `data/offer_targets_posted.csv`). Same `#ch-deals` channel for now.
+- [x] **Collector saves shipping** (2026-12-10). New `shipping` column in `listings.csv`: the seller's US shipping (blank if they don't ship to the US), refreshed by the daily lookup. Existing rows were filled once from the raw backups (`scripts/backfill_shipping.py`, no requests).
+- [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords, the price line (80% ratio / usual_low) and the offer-target ratios. Move offer targets to their own channel if they crowd out possible deals.
 
 **Phase 3: Build the base.**
 - [ ] **Storage upkeep, by 2027-02-09.** `listings.csv` grows ~110 MB a year and GitHub refuses files over 100 MB; raw backups grow ~440 MB a year and GitHub recommends repos under 1 GB. Each run warns on Discord once `listings.csv` passes 40 MB.
@@ -232,12 +236,14 @@ run_all.py             supervisor: runs collectors, merges, saves, alerts
 collectors/grailed.py  Grailed collector
 storage.py             data files: merge, de-dupe, price history, relist detection
 alerts.py              Discord messages (errors, and deals to their own channel)
-hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal alerts
+hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal / offer-target alerts
+offer_targets.py       daily post: stale, price-dropped watchlist pieces near our max offer
 watchlist.py           reads watchlist.csv; the free keyword and price pre-filter
 watchlist.csv          pieces to watch: typical sold price, usual range, notes, title keywords
 matcher.py             Claude Haiku confirms which watchlist piece a listing is
 offers.py              Grailed fees and suggested max offers
 scripts/explore_grailed.py   one-off script used to check how Grailed serves data
+scripts/backfill_shipping.py one-off: filled the shipping column from raw backups (2026-12-10)
 scripts/probe_listing_page.py  one-off check: can a plain request read a listing's sold data?
 tests/                 tests (pytest)
 .github/workflows/collect.yml  the daily GitHub Actions run

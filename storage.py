@@ -34,7 +34,7 @@ import config
 
 LISTING_COLUMNS = [
     "platform", "listing_id", "url", "title", "category", "size", "condition",
-    "seller_id", "last_price", "first_price", "price_drops", "status",
+    "seller_id", "last_price", "shipping", "first_price", "price_drops", "status",
     "listed_at", "gone_at", "sold_price", "sold_shipping_price", "sold_at",
     "checked_at", "check_attempts", "check_plan", "check_sample_rate",
     "first_seen", "last_seen", "photo_url",
@@ -45,7 +45,7 @@ RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", 
                    "error", "capped", "checked", "sold", "removed", "check_failed", "check_backlog",
                    "skipped_price", "skipped_sample", "listings_csv_mb"]
 
-NUMBER_COLUMNS = {"last_price": float, "first_price": float, "price_drops": int,
+NUMBER_COLUMNS = {"last_price": float, "shipping": float, "first_price": float, "price_drops": int,
                   "sold_price": float, "sold_shipping_price": float, "check_attempts": int,
                   "check_sample_rate": float}
 
@@ -190,6 +190,8 @@ def apply_results(listings, platform, result, today):
         # Refresh details a seller can edit; keep first_price, price_drops and our dates.
         for col in ("url", "title", "category", "size", "condition", "seller_id", "photo_url"):
             existing[col] = row[col]
+        if "shipping" in row:  # a collector that doesn't report shipping leaves it as is
+            existing["shipping"] = row["shipping"]
         existing["last_seen"] = today
         if existing["status"] != "active":  # it came back (e.g. seller re-enabled it)
             existing["status"] = "active"
@@ -204,6 +206,8 @@ def apply_results(listings, platform, result, today):
         if listing is None:
             continue
         _record_price(listing, update["last_price"], today, price_changes)
+        if "shipping" in update:  # US shipping can change too (None = no US shipping)
+            listing["shipping"] = update["shipping"]
         listing["last_seen"] = today
 
     # Tracked listings that disappeared.

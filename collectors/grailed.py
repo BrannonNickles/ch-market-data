@@ -117,7 +117,7 @@ class GrailedClient:
             body = {"requests": [
                 {"indexName": ACTIVE_INDEX, "objectID": oid,
                  # Only ask for what we need, to keep responses (and backups) small.
-                 "attributesToRetrieve": ["objectID", "price", "price_drops"]}
+                 "attributesToRetrieve": ["objectID", "price", "price_drops", "shipping"]}
                 for oid in batch
             ]}
             results = self._algolia_post("/1/indexes/*/objects", body)["results"]
@@ -196,6 +196,17 @@ def price_history_summary(history, current_price):
     return steps[0], drops
 
 
+def us_shipping(hit):
+    """
+    What the seller charges to ship to the US, or None if they don't ship to the US
+    (or the result doesn't say). Same field the hourly hunter reads.
+    """
+    us = (hit.get("shipping") or {}).get("us") or {}
+    if not us or not us.get("enabled", True) or us.get("amount") is None:
+        return None
+    return float(us["amount"])
+
+
 def to_row(hit, category):
     """Turn one Grailed search result into a row in our shared data format."""
     first_price, drops = price_history_summary(hit.get("price_drops"), hit["price"])
@@ -210,6 +221,7 @@ def to_row(hit, category):
         "condition": (hit.get("condition") or "").replace("is_", ""),  # "is_gently_used" -> "gently_used"
         "seller_id": str((hit.get("user") or {}).get("id", "")),
         "last_price": float(hit["price"]),
+        "shipping": us_shipping(hit),
         "first_price": float(first_price),
         "price_drops": drops,
         "status": "active",
@@ -233,7 +245,7 @@ def collect(known_ids, active_ids, client=None):
 
     Returns a dict:
       rows      - full rows for listings found in today's searches
-      updates   - {listing_id: {"last_price": ...}} for tracked listings still up
+      updates   - {listing_id: {"last_price": ..., "shipping": ...}} for tracked listings still up
       gone_ids  - tracked listings the search no longer returns
       raw       - untouched Grailed responses, for the daily backup
       counts    - numbers for the run log and health check
@@ -257,6 +269,8 @@ def collect(known_ids, active_ids, client=None):
             gone_ids.append(oid)
         else:
             updates[oid] = {"last_price": float(rec["price"])}
+            if "shipping" in rec:  # only overwrite shipping when Grailed actually sent it
+                updates[oid]["shipping"] = us_shipping(rec)
 
     new_count = sum(1 for i in rows if i not in known_ids)
     return {

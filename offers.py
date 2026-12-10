@@ -42,3 +42,17 @@ def max_offer(typical_price, target_return, inbound_shipping=0):
     Returns 0 if even a free item wouldn't make the target.
     """
     return max(0, math.floor(max_total_cost(typical_price, target_return) - inbound_shipping))
+
+
+def asking_vs_offer(asking_price, offer):
+    """
+    How the seller's asking price (before shipping) compares with our max offer,
+    in words: "$84 above" / "$20 under" / "at it". Used in alerts so we can see
+    at a glance how big a cut we'd be asking for.
+    """
+    gap = round(asking_price - offer)
+    if gap > 0:
+        return f"asking is ${gap:,} above ({gap / asking_price:.0%} cut needed)"
+    if gap < 0:
+        return f"asking is ${-gap:,} under"
+    return "asking is right at it"

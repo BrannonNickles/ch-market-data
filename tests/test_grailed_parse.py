@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from collectors.grailed import price_history_summary, to_row
+from collectors.grailed import price_history_summary, to_row, us_shipping
 
 HIT = json.loads((Path(__file__).parent / "fixtures" / "grailed_hit.json").read_text())
 
@@ -23,6 +23,14 @@ def test_to_row_maps_real_listing():
     assert row["status"] == "active"
     assert row["listed_at"] == "2026-12-09"
     assert row["photo_url"].startswith("https://media-assets.grailed.com/")
+    assert row["shipping"] == 15.0  # US shipping from the real listing
+
+
+def test_us_shipping():
+    assert us_shipping({"shipping": {"us": {"amount": 18.99, "enabled": True}}}) == 18.99
+    assert us_shipping({"shipping": {"us": {"amount": 0, "enabled": True}}}) == 0.0  # free shipping
+    assert us_shipping({"shipping": {"us": {"amount": 20, "enabled": False}}}) is None  # no US shipping
+    assert us_shipping({}) is None
 
 
 def test_price_history_from_grailed_list():

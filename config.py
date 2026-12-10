@@ -92,6 +92,23 @@ NAME_WORD_SHARE = 0.6  # its title has 60% of the row's name words, or any one o
 # Words left out of name matching (they're in almost every title).
 NAME_FILLER_WORDS = {"ch", "chrome", "hearts", "silver", "the", "with", "of", "and"}
 
+# "Offer target": a confirmed match priced ABOVE its price line (so not a possible
+# deal), but whose total is at or under this many times the 30%-return max total
+# (max offer + shipping). Close enough that an offer could work.
+# Daily is looser: sellers who have waited 21+ days and already dropped the price
+# are more likely to accept a deeper offer.
+OFFER_TARGET_RATIO_HOURLY = 1.30  # hourly hunter, brand-new listings
+OFFER_TARGET_RATIO_DAILY = 1.45  # daily post, stale price-dropped listings
+OFFER_TARGET_RETURN = 0.30  # which max offer the ratios multiply (the stricter one)
+
+# Daily "Offer targets" post (offer_targets.py, runs after the daily collect).
+OFFER_TARGET_MIN_DAYS = 21  # listed at least this many days
+OFFER_TARGET_MIN_DROPS = 1  # and the seller has dropped the price at least once
+OFFER_TARGET_MAX_LINES = 15  # listings shown in one post (Discord caps message length)
+OFFER_TARGET_CLAUDE_BATCH = 25  # candidates per Claude request
+WATCHLIST_MATCHES_CSV = "watchlist_matches.csv"  # in data/: Claude's answer per listing, asked once
+OFFER_TARGETS_POSTED_CSV = "offer_targets_posted.csv"  # in data/: what the last post showed, and at what price
+
 # Alerts at or under this share of the typical price say "Check authenticity",
 # never "deal": very cheap often means fake.
 AUTH_CHECK_RATIO = 0.40

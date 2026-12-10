@@ -80,7 +80,14 @@ def test_real_watchlist_uses_grailed_medians():
     # Under 8 Grailed sales, or a doubtful product page: price kept, range from all stores.
     purple = rows["Stacked Logo Acrylic Watch Cap (purple)"]
     assert (purple["typical"], purple["range_source"]) == (417, "all stores")
-    assert (rows["6mm Spacer Ring (silver)"]["typical"], rows["6mm Spacer Ring (silver)"]["range_source"]) == (813, "all stores")
+    # The spacer row is the Forever 6mm spacer (what Chromepedia's "6mm spacer" sales actually are).
+    forever = rows["Forever 6mm Spacer Ring (silver)"]
+    assert (forever["typical"], forever["usual_low"], forever["usual_high"], forever["range_source"]) == (658, 591, 821, "grailed")
+    assert "6mm Spacer Ring (silver)" not in rows
+    assert watchlist.words_match(forever, "Chrome Hearts Forever Ring 6mm")
+    assert watchlist.words_match(forever, "Chrome Hearts Forever Spacer Ring US9.5")
+    assert not watchlist.words_match(forever, "Chrome Hearts 6mm Spacer Ring")  # plain spacer: different item
+    assert "plain 6mm spacer" in forever["notes"]
     assert all(r["range_source"] in ("grailed", "all stores") for r in rows.values())
     assert not any("(usually $" in r["notes"] for r in rows.values())  # old ranges gone from the notes
 

@@ -204,7 +204,9 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
         listing_text += "\n" + " · ".join(listing_extras)
 
     fees, resale_ship, kept = offers.resale(row["typical"])
-    fields = [{"name": "🔍 Match", "value": f"{row['name']} ({match['confidence']}): {match['reason']}"[:1024],
+    # Color/colorway Claude saw in the photo (hats and clothing), e.g. "black with white mesh".
+    variant = f" · {match['variant']}" if match.get("variant") else ""
+    fields = [{"name": "🔍 Match", "value": f"{row['name']}{variant} ({match['confidence']}): {match['reason']}"[:1024],
                "inline": False}]
     if checks:
         fields.append({"name": "⚠️ Check before offering", "value": "\n".join(checks)[:1024], "inline": False})

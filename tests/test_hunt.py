@@ -57,14 +57,21 @@ def test_real_watchlist_loads_priced_in_scope_rows():
     assert "Cox Ucker Glasses" not in rows  # eyewear: not collected
     assert rows["Baby Fat Pendant"]["typical"] == 1298
     assert "Cross Patch Levi's Jeans (light blue)" not in rows  # price cleared: skipped
-    assert len(rows) == 17
+    assert len(rows) == 23
+    # Colorways that sell for different prices are their own rows (2026-12-10).
+    assert rows["Stacked Logo Acrylic Watch Cap (red)"]["typical"] == 325
+    assert rows["CH Acrylic Watch Cap (black)"]["typical"] == 466
+    assert rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (white)"]["short_name"] == "Horseshoe Floral Zip-Up (white)"
+    assert "white is a separate row" in rows["Neck Logo Old English Sleeve Pocket Long Sleeve (black)"]["notes"]
+    assert "all colorways count" in rows["CH Hollywood Patch Trucker Hat"]["notes"]
+    assert "White sells ~20% lower (few sales)." in rows["Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie"]["alert_note"]
     assert rows["Baby Fat Pendant"]["usual_low"] == 944 and rows["Baby Fat Pendant"]["usual_high"] == 1644
     assert rows["CH Hollywood Patch Trucker Hat"]["usual_low"] is None  # blank = unknown
 
 
 def test_keywords_and_name_words():
     rows = rows_by_name()
-    beanie = rows["CH Acrylic Watch Cap"]
+    beanie = rows["CH Acrylic Watch Cap (black)"]
     assert watchlist.words_match(beanie, "Chrome Hearts Knit Beanie Black")
     assert watchlist.words_match(beanie, "CHROME HEARTS WATCHCAP")  # "watch cap" without the space
     assert not watchlist.words_match(beanie, "Chrome Hearts Trucker Hat")
@@ -118,7 +125,7 @@ def test_plus_keyword_needs_all_words(tmp_path):
 
 
 def test_neck_logo_row():
-    neck = rows_by_name()["Neck Logo Old English Sleeve Pocket Long Sleeve"]
+    neck = rows_by_name()["Neck Logo Old English Sleeve Pocket Long Sleeve (black)"]
     assert watchlist.words_match(neck, "Chrome Hearts neck logo L/S tee")
     assert not watchlist.words_match(neck, "Chrome Hearts old english long sleeve")
 
@@ -206,7 +213,7 @@ def test_apparel_keywords_need_a_design_word():
     assert not watchlist.words_match(zip_hoodie, "Chrome Hearts Vertical Logo Hoodie")
     assert not watchlist.words_match(zip_hoodie, "Chrome Hearts Zip Up Hoodie")
 
-    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]
+    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (black)"]
     pullover = rows["Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie"]
     assert watchlist.words_match(floral_zip, "CHROME HEARTS Floral Cross Horseshoe Zip Hoodie")
     assert watchlist.words_match(pullover, "Chrome Hearts Horseshoe floral Hoodie")
@@ -224,7 +231,7 @@ def test_apparel_keywords_need_a_design_word():
 def test_near_miss_titles_now_match():
     # Two real titles the near-miss log caught on 2026-12-10.
     rows = rows_by_name()
-    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]
+    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (black)"]
     tee = rows["Neck Logo Pocket Tee"]
     assert watchlist.words_match(floral_zip, "Chrome hearts floral hoodie Zip-Up")
     assert watchlist.words_match(tee, "Chrome hearts T-Shirt Neckline Script")
@@ -317,11 +324,11 @@ def test_asking_at_or_under_max_offer_meets_30_percent_even_above_the_price_line
     # $486 total is just under the $488 price line; same label either side of it:
     assert meets["title"] == "🟢 Meets 30% at asking · Ask $471 · Horseshoe Sweatpants · max offer $471 ✅"
     assert meets["color"] == hunt.DEAL_COLOR
-    zip_up = rows_by_name()["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]  # price line $1,188 (usual_low)
-    above_line = listing("Floral zip up hoodie", 1218, category="tops", shipping=0)  # the test alert's listing
+    zip_up = rows_by_name()["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (black)"]  # price line $1,450 (usual_low)
+    above_line = listing("Floral zip up hoodie", 1500, category="tops", shipping=0)
     assert watchlist.total_price(above_line) > watchlist.price_line(zip_up)
     e = hunt.build_alert(above_line, zip_up, match(zip_up["name"]))
-    assert e["title"] == "🟢 Meets 30% at asking · Ask $1,218 · Horseshoe Floral Zip-Up · max offer $1,371 ✅"  # no tax in tests
+    assert e["title"] == "🟢 Meets 30% at asking · Ask $1,500 · Horseshoe Floral Zip-Up (black) · max offer $1,528 ✅"  # no tax in tests
     assert e["color"] == hunt.DEAL_COLOR
     # $1 over the max offer: no longer "meets", and the title shows the cut.
     over = hunt.build_alert(listing("Horseshoe sweatpants", 472, category="bottoms", shipping=15), row, match(row["name"]))
@@ -528,3 +535,20 @@ def test_hat_row_notes_reach_claude():
     sent = json.dumps(matcher.build_request([(c1, [cem]), (c2, [hol])], [cem, hol]))
     assert "other cemetery designs (King Taco, 4th of July" in sent and "treat as no match" in sent
     assert "the FUCK Hollywood box patch trucker and other Hollywood designs are different items" in sent
+
+
+def test_match_line_shows_the_color_claude_saw():
+    row = rows_by_name()["CH Hollywood Patch Trucker Hat"]
+    l = listing("Chrome Hearts Hollywood trucker", 300, category="hats")
+    with_color = hunt.build_alert(l, row, {**match(row["name"]), "variant": "black with white mesh"})
+    assert fields_of(with_color)["🔍 Match"] == \
+        "CH Hollywood Patch Trucker Hat · black with white mesh (high): title and photo match"
+    no_color = hunt.build_alert(l, row, match(row["name"]))  # jewelry, no photo, or an old saved answer
+    assert fields_of(no_color)["🔍 Match"] == "CH Hollywood Patch Trucker Hat (high): title and photo match"
+
+
+def test_matcher_must_answer_a_variant():
+    rows = list(rows_by_name().values())
+    item = matcher.answer_schema(rows)["properties"]["matches"]["items"]
+    assert item["properties"]["variant"] == {"type": "string"} and "variant" in item["required"]
+    assert "color or colorway you see in the photo" in matcher.INSTRUCTIONS

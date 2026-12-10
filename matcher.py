@@ -6,6 +6,10 @@ catches dagger rings and "trucker" catches every trucker hat. Claude reads
 each candidate's title and first photo and says which watchlist piece it
 really is, if any.
 
+For hats and clothing Claude also names the color/colorway it sees in the
+photo ("variant"), since titles often leave it out; it shows in the alert's
+Match line.
+
 Cheap by design:
   - only listings that passed the pre-filter are sent, all in ONE request per run
   - no request at all when there are no candidates
@@ -33,6 +37,7 @@ For each listing, decide which watchlist piece it is, using the title and photo.
 - confidence: "high" when title and photo clearly show the piece, "medium" when likely but something is unclear, "low" when it is a guess.
 - reason: one short sentence.
 - flag: anything a buyer should check before offering that the notes ask about (for example chain length, ring size, a different color or version), or "" if nothing.
+- variant: for hats and clothing, the color or colorway you see in the photo, in a few words (for example "black with white mesh", "grey", "navy/white mesh", "cream"), even when the title doesn't say it. Use "" for jewelry and eyewear, when there is no photo, or when you can't tell.
 You do not judge authenticity. Answer for every listing given."""
 
 
@@ -76,8 +81,9 @@ def answer_schema(rows):
                         "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
                         "reason": {"type": "string"},
                         "flag": {"type": "string"},
+                        "variant": {"type": "string"},
                     },
-                    "required": ["listing_id", "watchlist_name", "confidence", "reason", "flag"],
+                    "required": ["listing_id", "watchlist_name", "confidence", "reason", "flag", "variant"],
                     "additionalProperties": False,
                 },
             }
@@ -109,7 +115,7 @@ def _ask(client, content, rows):
 def match(candidates, rows, client=None):
     """
     Ask Claude which watchlist piece each candidate is.
-    Returns {listing_id: {"watchlist_name", "confidence", "reason", "flag"}}, one
+    Returns {listing_id: {"watchlist_name", "confidence", "reason", "flag", "variant"}}, one
     per answered candidate. watchlist_name is "none" when Claude says it's a
     different piece (kept, so the hunter can log the reason). Listings Claude
     skipped, or IDs we didn't ask about, are left out.

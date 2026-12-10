@@ -54,7 +54,7 @@ import matcher
 import storage
 import watchlist
 
-MATCH_COLUMNS = ["listing_id", "watchlist_name", "confidence", "reason", "flag", "asked_on"]
+MATCH_COLUMNS = ["listing_id", "watchlist_name", "confidence", "reason", "flag", "asked_on", "variant"]
 POSTED_COLUMNS = ["listing_id", "watchlist_name", "total", "first_posted", "last_posted"]
 
 
@@ -190,7 +190,8 @@ def ask_claude(candidates, rows, match_fn, cache, today):
         batch = to_ask[start:start + config.OFFER_TARGET_CLAUDE_BATCH]
         for lid, a in match_fn(batch, rows).items():
             cache[lid] = {"listing_id": lid, "watchlist_name": a["watchlist_name"], "confidence": a["confidence"],
-                          "reason": a["reason"], "flag": a.get("flag", ""), "asked_on": today.isoformat()}
+                          "reason": a["reason"], "flag": a.get("flag", ""), "asked_on": today.isoformat(),
+                          "variant": a.get("variant", "")}
 
 
 def confirm(candidates, rows, cache, fits):

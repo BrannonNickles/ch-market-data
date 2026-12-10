@@ -276,3 +276,12 @@ def test_price_drops_are_read_from_todays_price_changes(tmp_path):
     listings = listings_of(row(1, price=450, listed="2026-12-01"))
     summary = offer_targets.run(listings=listings, match_fn=FakeClaude(), send_fn=lambda e: None, today=TODAY)
     assert summary["deal_drops"] == 1
+
+
+def test_claude_color_is_saved_with_the_answer():
+    cache = {}
+    claude = lambda batch, rows: {l["listing_id"]: {"watchlist_name": SWEATS, "confidence": "high",
+                                                    "reason": "photo", "flag": "", "variant": "grey"} for l, _ in batch}
+    offer_targets.ask_claude([(row(1), [])], [], claude, cache, TODAY)
+    offer_targets.write_csv(config.WATCHLIST_MATCHES_CSV, offer_targets.MATCH_COLUMNS, cache)
+    assert offer_targets.read_csv(config.WATCHLIST_MATCHES_CSV)["1"]["variant"] == "grey"

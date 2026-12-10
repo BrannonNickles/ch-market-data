@@ -466,3 +466,13 @@ def test_single_letters_are_not_name_words():
     chain = rows_by_name()["Paper Chain T-Bar Wallet Chain"]
     assert chain["name_words"] == ["paper", "chain", "bar", "wallet"]
     assert not watchlist.shares_a_word(chain, "Chrome Hearts Trucker")
+
+
+def test_hat_row_notes_reach_claude():
+    rows = rows_by_name()
+    cem, hol = rows["Cemetery Cross Patch Trucker Hat"], rows["CH Hollywood Patch Trucker Hat"]
+    c1 = listing("Chrome Hearts King Taco Cemetery Trucker", 500, lid="21")
+    c2 = listing("Chrome Hearts Hollywood Trucker", 250, lid="22")
+    sent = json.dumps(matcher.build_request([(c1, [cem]), (c2, [hol])], [cem, hol]))
+    assert "other cemetery designs (King Taco, 4th of July" in sent and "treat as no match" in sent
+    assert "the FUCK Hollywood box patch trucker and other Hollywood designs are different items" in sent

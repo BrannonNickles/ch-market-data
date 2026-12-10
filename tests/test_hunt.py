@@ -284,7 +284,7 @@ def test_alert_title_fields_and_photo():
     l = listing("Horseshoe sweatpants", 560, category="bottoms")
     target = hunt.build_alert(l, row, match(row["name"]))
     # $741 typical, $15 shipping (no tax in this test): 30% max offer $471 = 16% under the $560 asking price.
-    assert target["title"] == "🎯 $575 · Horseshoe Sweatpants · max $471 (−16%)"
+    assert target["title"] == "🎯 Ask $560 · Horseshoe Sweatpants · max offer $471 (−16%)"
     assert target["url"] == l["url"] and target["color"] == hunt.OFFER_TARGET_COLOR
     assert target["image"] == {"url": l["photo_url"]} and "thumbnail" not in target
     assert [f["name"] for f in target["fields"]] == [
@@ -311,10 +311,27 @@ def test_price_and_offer_target_lines_go_to_the_log_not_the_alert(capsys):
     assert f"offer-target line ${1.30 * offers.max_total_cost(741, 0.30):,.0f}" in out
 
 
-def test_asking_under_max_offer_says_so():
-    row = rows_by_name()["Horseshoe Old English Sweatpants"]
-    deal = hunt.build_alert(listing("Horseshoe sweatpants", 450, category="bottoms"), row, match(row["name"]))
-    assert deal["title"] == "🟢 $465 · Horseshoe Sweatpants · max $471 (asking ≤ max)"
+def test_asking_at_or_under_max_offer_meets_30_percent_even_above_the_price_line():
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]  # 30% max offer with $15 shipping: $471
+    meets = hunt.build_alert(listing("Horseshoe sweatpants", 471, category="bottoms", shipping=15), row, match(row["name"]))
+    # $486 total is just under the $488 price line; same label either side of it:
+    assert meets["title"] == "🟢 Meets 30% at asking · Ask $471 · Horseshoe Sweatpants · max offer $471 ✅"
+    assert meets["color"] == hunt.DEAL_COLOR
+    zip_up = rows_by_name()["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]  # price line $1,188 (usual_low)
+    above_line = listing("Floral zip up hoodie", 1218, category="tops", shipping=0)  # the test alert's listing
+    assert watchlist.total_price(above_line) > watchlist.price_line(zip_up)
+    e = hunt.build_alert(above_line, zip_up, match(zip_up["name"]))
+    assert e["title"] == "🟢 Meets 30% at asking · Ask $1,218 · Horseshoe Floral Zip-Up · max offer $1,371 ✅"  # no tax in tests
+    assert e["color"] == hunt.DEAL_COLOR
+    # $1 over the max offer: no longer "meets", and the title shows the cut.
+    over = hunt.build_alert(listing("Horseshoe sweatpants", 472, category="bottoms", shipping=15), row, match(row["name"]))
+    assert over["title"] == "🟢 Ask $472 · Horseshoe Sweatpants · max offer $471 (−<1%)"
+
+
+def test_check_authenticity_beats_meets_30_percent():
+    row = rows_by_name()["CH Hollywood Patch Trucker Hat"]
+    fake = hunt.build_alert(listing("Hollywood trucker", 135), row, match(row["name"]))
+    assert fake["title"].startswith("⚠️ Ask $135") and fake["color"] == hunt.AUTH_COLOR
 
 
 def test_listing_extras_and_no_check_field_when_nothing_to_check():

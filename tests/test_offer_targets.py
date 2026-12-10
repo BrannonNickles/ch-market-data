@@ -107,7 +107,7 @@ def test_header_then_full_alerts_sorted_by_days_listed():
     assert sent[0] == {"content": "**Daily:** 🎯 2 offer targets new or price-dropped"}
     assert ids(sent) == ["2", "1"]  # 131 days before 30 days
     e = alerts_in(sent)[0]
-    assert e["title"] == "🎯 $575 · Horseshoe Sweatpants · max $471 (−16%)"  # shared format
+    assert e["title"] == "🎯 Ask $560 · Horseshoe Sweatpants · max offer $471 (−16%)"  # shared format
     assert e["image"]["url"].endswith("/2")  # with photo
     f = fields(e)
     assert f["🏷️ Listing"] == "$560 + $15 ship + $0 est. tax = **$575**\n131 days listed · 1 drop · new offer target"

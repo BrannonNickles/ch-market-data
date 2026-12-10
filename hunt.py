@@ -126,15 +126,26 @@ def fetch_newest(client, since_ts):
 # Step 4: the alert
 # ---------------------------------------------------------------------------
 
-TIER_EMOJI = {"deal": "🟢", "offer target": "🎯", "auth": "⚠️"}
+TIER_EMOJI = {"meets": "🟢", "deal": "🟢", "offer target": "🎯", "auth": "⚠️"}
+TIER_COLOR = {"meets": DEAL_COLOR, "deal": DEAL_COLOR, "offer target": OFFER_TARGET_COLOR, "auth": AUTH_COLOR}
 
 
 def alert_tier(listing, row, ratio=None):
-    """'auth', 'deal' or 'offer target' for an alert (very cheap deals become 'auth')."""
+    """
+    The alert's label, first match wins:
+      'auth'          total at or under AUTH_CHECK_RATIO of typical: could be fake (CLAUDE.md)
+      'meets'         asking price already at or under the 30% max offer: no offer needed,
+                      even if the total is above the price line
+      'deal'          total at or under the price line
+      'offer target'  everything else that got this far (within the offer-target line)
+    """
     ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
     total = watchlist.total_price(listing)
     if total <= config.AUTH_CHECK_RATIO * row["typical"]:
-        return "auth"  # could be fake: flag it, never call it a deal (CLAUDE.md)
+        return "auth"
+    if float(listing["price"]) <= offers.max_offer(row["typical"], config.OFFER_TARGET_RETURN,
+                                                   float(listing.get("shipping") or 0)):
+        return "meets"
     return watchlist.price_tier(total, row, ratio) or "offer target"
 
 
@@ -148,9 +159,12 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
     and the backlog scan). Built only from this one listing's public details and
     our own numbers: never seller details, never files.
 
-    Title: tier emoji, total cost, short piece name, and the 30% max offer with
-    the cut it would need from the asking price, linked to the listing.
-    Colour by tier: green possible deal, blue offer target, orange check authenticity.
+    Title: tier emoji, asking price, short piece name, and the 30% max offer, with
+    ✅ when the asking price is already at or under it, or the cut it needs, e.g.
+    "🎯 Ask $1,218 · Horseshoe Floral Zip-Up · max offer $1,281 ✅". Linked to the listing.
+    The total cost (with shipping and tax) is in the Listing field.
+    Colour by tier (alert_tier): green "meets 30% at asking" or possible deal, blue offer
+    target, orange check authenticity.
     ratio: the offer-target ratio (default hourly; the daily post and the backlog
     scan pass the daily one for listings that have sat 21+ days).
     listing_extras: short bits for the Listing field, e.g. "23 days", "1 drop".
@@ -161,12 +175,14 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
     tax = offers.sales_tax(price, shipping)
     total = watchlist.total_price(listing)
     tier = alert_tier(listing, row, ratio)
-    color = {"deal": DEAL_COLOR, "offer target": OFFER_TARGET_COLOR, "auth": AUTH_COLOR}[tier]
+    color = TIER_COLOR[tier]
 
+    # Title compares like with like: the asking price vs. the 30% max offer (both before shipping and tax).
     offer30, offer25 = (offers.max_offer(row["typical"], r, shipping) for r in config.TARGET_RETURNS)
     cut = offers.cut_needed(price, offer30)
-    vs_ask = f"−{cut:.0%}" if cut > 0 else "asking ≤ max"
-    title = f"{TIER_EMOJI[tier]} {money(total)} · {row['short_name']} · max {money(offer30)} ({vs_ask})"
+    vs_ask = "✅" if cut <= 0 else "(−<1%)" if cut < 0.005 else f"(−{cut:.0%})"
+    label = "Meets 30% at asking · " if tier == "meets" else ""
+    title = f"{TIER_EMOJI[tier]} {label}Ask {money(price)} · {row['short_name']} · max offer {money(offer30)} {vs_ask}"
 
     checks = []
     if tier == "auth":

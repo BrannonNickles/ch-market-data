@@ -36,6 +36,7 @@ import alerts
 import config
 import matcher
 import offers
+import recent_alerts
 import watchlist
 from collectors import grailed
 
@@ -153,7 +154,7 @@ def money(x):
     return f"${x:,.0f}"
 
 
-def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
+def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None, extra_checks=()):
     """
     The Discord alert for one match (shared by the hourly hunter, the daily post
     and the backlog scan). Built only from this one listing's public details and
@@ -168,6 +169,7 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
     ratio: the offer-target ratio (default hourly; the daily post and the backlog
     scan pass the daily one for listings that have sat 21+ days).
     listing_extras: short bits for the Listing field, e.g. "23 days", "1 drop".
+    extra_checks: more lines for "Check before offering", e.g. the possible-duplicate warning.
     The price line and offer-target line go to the Actions log, not the alert.
     """
     ratio = config.OFFER_TARGET_RATIO_HOURLY if ratio is None else ratio
@@ -188,6 +190,7 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
     if tier == "auth":
         checks.append(f"At {total / row['typical']:.0%} of the typical price this could be fake. "
                       "Check authenticity before anything else.")
+    checks += list(extra_checks)
     if match.get("flag"):
         checks.append(match["flag"])
     if row.get("alert_note"):
@@ -242,7 +245,8 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
 # One run
 # ---------------------------------------------------------------------------
 
-def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts=None, since_minutes=None):
+def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts=None, since_minutes=None,
+        save_recent=True):
     """
     One hunt. Returns a summary dict (also printed). The pieces can be swapped
     out in tests: client (Grailed), match_fn (Claude), send_fn (Discord).
@@ -282,14 +286,21 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
     matches = match_fn(candidates, rows)
 
     # 4. Alerts, for confirmed matches still under the price line for the piece Claude picked.
+    # Each one is checked against every scan's alerts from the last 24 hours for a likely duplicate.
+    now = datetime.fromtimestamp(now_ts, timezone.utc)
+    recent, new_recent = recent_alerts.load(now), []
     sent, dropped, targets = 0, 0, 0
     for listing, maybe in candidates:
         m = matches.get(listing["listing_id"])
         row = by_name.get(m["watchlist_name"]) if m else None
         why = drop_reason(listing, row, m)
         if why is None:
-            embed = build_alert(listing, row, m)
-            send_fn(embed)
+            dup = recent_alerts.find_duplicate(listing, recent)
+            embed = build_alert(listing, row, m, extra_checks=[recent_alerts.warning(dup, now)] if dup else [])
+            if send_fn(embed) is not False:
+                e = recent_alerts.entry(listing, "hourly", now)
+                recent.insert(0, e)
+                new_recent.append(e)
             sent += 1
             targets += embed["color"] == OFFER_TARGET_COLOR
         else:
@@ -302,6 +313,8 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
 
     # 5. Remember. Next run starts from this run's start time (minus the overlap).
     state["last_run_ts"] = now_ts
+    if save_recent:
+        recent_alerts.save("hourly", new_recent, now)
     summary = {"listings": len(listings), "candidates": len(candidates), "near_misses": len(near_misses),
                "alerts": sent, "offer_targets": targets, "dropped_by_ai": dropped, "requests": client.request_count}
     print(f"alerts sent: {sent} ({targets} offer targets), candidates dropped after Claude: {dropped}, Grailed requests: {client.request_count}")
@@ -351,7 +364,7 @@ def main(argv=None):
     try:
         run(match_fn=no_ai_match if args.no_ai else None,
             send_fn=print_alert if args.dry_run else None,
-            state=state, since_minutes=args.since_minutes)
+            state=state, since_minutes=args.since_minutes, save_recent=not args.dry_run)
     except Exception as e:
         # Errors go to the error channel as text only: never listing data.
         alerts.send_discord(f"Hourly hunt failed: {type(e).__name__}: {str(e)[:300]}")

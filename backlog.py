@@ -99,12 +99,12 @@ def header(items):
                        f"(Listings from before the hourly hunter started. One alert each follows.)"}
 
 
-def alert_for(listing, row, answer):
+def alert_for(listing, row, answer, checks=()):
     """The hourly hunter's full alert, with this listing's ratio and how long it has been listed."""
-    return ot.full_alert(listing, row, answer, ratio_for(listing))
+    return ot.full_alert(listing, row, answer, ratio_for(listing), checks=checks)
 
 
-def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True):
+def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, now=None):
     listings = storage.load_listings() if listings is None else listings
     match_fn = match_fn or matcher.match
     send_fn = send_fn or alerts.send_backlog
@@ -131,9 +131,13 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     sent_ok = []
     if items:
         send_fn(header(items))
-        for _, listing, row, answer in items:
-            if send_fn({"embeds": [alert_for(listing, row, answer)]}) is not False:
-                sent_ok.append((listing, row))  # a failed send isn't recorded, so the daily post can still show it
+        # Each alert is checked for a likely duplicate of one alerted in the last 24 hours (any scan).
+        to_send = [(listing["listing_id"], listing, lambda c, l=listing, r=row, a=answer: alert_for(l, r, a, c))
+                   for _, listing, row, answer in items]
+        sent_ids = set(ot.send_with_duplicate_check(to_send, send_fn, "backlog",
+                                                    now or datetime.now(timezone.utc), save=save))
+        # a failed send isn't recorded, so the daily post can still show it
+        sent_ok = [(listing, row) for _, listing, row, _ in items if listing["listing_id"] in sent_ids]
 
     if save and save_matches:
         ot.write_csv(config.WATCHLIST_MATCHES_CSV, ot.MATCH_COLUMNS, cache)

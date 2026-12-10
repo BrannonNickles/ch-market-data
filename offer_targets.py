@@ -51,6 +51,7 @@ import alerts
 import config
 import hunt
 import matcher
+import recent_alerts
 import storage
 import watchlist
 
@@ -274,24 +275,48 @@ def listed_bits(listing):
     return bits
 
 
-def full_alert(listing, row, answer, ratio, extras=()):
+def full_alert(listing, row, answer, ratio, extras=(), checks=()):
     """
     The shared alert (hunt.build_alert) with days listed, drops and any extra
     bits in its Listing field. Used by the daily post and the backlog scan.
+    checks: extra "Check before offering" lines (e.g. the possible-duplicate warning).
     """
-    return hunt.build_alert(listing, row, answer, ratio=ratio, listing_extras=[*listed_bits(listing), *extras])
+    return hunt.build_alert(listing, row, answer, ratio=ratio, listing_extras=[*listed_bits(listing), *extras],
+                            extra_checks=checks)
 
 
-def deal_alert(listing, row, answer):
+def deal_alert(listing, row, answer, checks=()):
     """A listing that dropped into the deal range today."""
     drop = f"dropped {hunt.money(listing['old_price'])} → {hunt.money(listing['price'])} today"
-    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [drop])
+    return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY, [drop], checks)
 
 
-def target_alert(listing, row, answer, why):
+def target_alert(listing, row, answer, why, checks=()):
     """An offer target that is new to the list, or dropped in price since it was last posted."""
     return full_alert(listing, row, answer, config.OFFER_TARGET_RATIO_DAILY,
-                      ["new offer target" if why == "new" else why])
+                      ["new offer target" if why == "new" else why], checks)
+
+
+def send_with_duplicate_check(items, send_fn, source, now, save=True):
+    """
+    Send one alert per item, each checked against every scan's alerts from the
+    last 24 hours (recent_alerts.py) and against the ones sent earlier in this
+    run. items: [(listing_id, listing, make_embed)], where make_embed(checks)
+    builds the alert with any extra "Check before offering" lines.
+    Returns the IDs that were sent. Used by the daily post and the backlog scan.
+    """
+    recent, new_recent, sent_ids = recent_alerts.load(now), [], []
+    for lid, listing, make_embed in items:
+        dup = recent_alerts.find_duplicate(listing, recent)
+        embed = make_embed([recent_alerts.warning(dup, now)] if dup else [])
+        if send_fn({"embeds": [embed]}) is not False:
+            sent_ids.append(lid)
+            e = recent_alerts.entry(listing, source, now)
+            recent.insert(0, e)
+            new_recent.append(e)
+    if save:
+        recent_alerts.save(source, new_recent, now)
+    return sent_ids
 
 
 def header(deal_drops, changed, still_listed, shown):
@@ -327,7 +352,7 @@ def print_message(payload):
 # One run
 # ---------------------------------------------------------------------------
 
-def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, drops=None):
+def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, drops=None, now=None):
     """
     One daily pass. Returns a summary dict. Pieces can be swapped out in tests.
     save_matches=False keeps stand-in answers (--no-ai) out of the saved Claude answers.
@@ -361,17 +386,18 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     posted = read_csv(config.OFFER_TARGETS_POSTED_CSV)
     changed, unchanged = changes_since_last_post(confirmed, posted)
 
-    # One short header, then one full alert per listing (deal-range drops first).
-    to_send = ([(l["listing_id"], deal_alert(l, r, a)) for l, r, a in deal_drops]
-               + [(l["listing_id"], target_alert(l, r, a, why)) for l, r, a, why in changed])
+    # One short header, then one full alert per listing (deal-range drops first),
+    # each with a possible-duplicate warning when it looks like a listing alerted in the last 24 hours.
+    to_send = ([(l["listing_id"], l, lambda c, l=l, r=r, a=a: deal_alert(l, r, a, c)) for l, r, a in deal_drops]
+               + [(l["listing_id"], l, lambda c, l=l, r=r, a=a, why=why: target_alert(l, r, a, why, c))
+                  for l, r, a, why in changed])
     to_send = to_send[:config.DAILY_MAX_ALERTS]
     head = header(deal_drops, changed, len(unchanged), len(to_send))
     sent_ids = set()
     if head:
         send_fn(head)
-        for lid, embed in to_send:
-            if send_fn({"embeds": [embed]}) is not False:
-                sent_ids.add(lid)
+        now = now or datetime.now(timezone.utc)
+        sent_ids = set(send_with_duplicate_check(to_send, send_fn, "daily", now, save=save))
 
     if save and save_matches:
         write_csv(config.WATCHLIST_MATCHES_CSV, MATCH_COLUMNS, cache)

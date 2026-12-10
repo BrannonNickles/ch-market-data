@@ -11,7 +11,7 @@ on:
   workflow_dispatch: # the "Run workflow" button, also what cron-job.org triggers
 
 permissions:
-  contents: read # this workflow never writes to the repository
+  contents: read # never writes to this repo; its recent alerts go to the private repo with DATA_REPO_TOKEN
 
 concurrency:
   group: hunt # never two hunts at once
@@ -24,6 +24,19 @@ jobs:
     steps:
       - name: Get the code
         uses: actions/checkout@v7
+
+      # Only the recent_alerts/ folder of the private data repo: every scan's
+      # alerts from the last day or two, so a new alert can warn about a likely
+      # duplicate listing (recent_alerts.py). Small and quick to fetch. Cone mode
+      # off, so the top-level files (listings.csv, with seller IDs) aren't checked out.
+      - name: Get recent alerts (private repo)
+        uses: actions/checkout@v7
+        with:
+          repository: BrannonNickles/ch-market-data-private
+          token: ${{ secrets.DATA_REPO_TOKEN }}
+          path: data
+          sparse-checkout: recent_alerts/
+          sparse-checkout-cone-mode: false
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -57,3 +70,25 @@ jobs:
         with:
           path: state/
           key: hunt-state-${{ github.run_id }}
+
+      # The hunter's own recent alerts (recent_alerts/hourly.csv), so the daily
+      # post and backlog scan can see them. Only commits when something changed.
+      - name: Save recent alerts to the private repo
+        if: always()
+        run: |
+          cd data
+          git config user.name "ch-market-data bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [ -d recent_alerts ]; then git add -A recent_alerts; fi
+          if git diff --cached --quiet; then
+            echo "No recent-alert changes to save."
+          else
+            git commit -m "Data: hourly hunt alerts $(date -u +%Y-%m-%dT%H:%MZ)"
+            # Another scan may have saved in the meantime (they each write their own
+            # recent_alerts file, so this always combines cleanly): catch up, then push.
+            for try in 1 2 3; do
+              if git pull --rebase --quiet && git push; then break; fi
+              if [ "$try" = 3 ]; then echo "Push failed 3 times."; exit 1; fi
+              echo "Push failed (try $try), retrying in 20s."; sleep 20
+            done
+          fi

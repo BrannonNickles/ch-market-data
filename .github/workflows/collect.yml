@@ -75,5 +75,11 @@ jobs:
             echo "No data changes to save."
           else
             git commit -m "Data: daily collect $(date -u +%Y-%m-%d)"
-            git push
+            # Another scan may have saved in the meantime (they each write their own
+            # recent_alerts file, so this always combines cleanly): catch up, then push.
+            for try in 1 2 3; do
+              if git pull --rebase --quiet && git push; then break; fi
+              if [ "$try" = 3 ]; then echo "Push failed 3 times."; exit 1; fi
+              echo "Push failed (try $try), retrying in 20s."; sleep 20
+            done
           fi

@@ -63,6 +63,10 @@ LISTINGS_CSV_WARN_MB = 40
 # ---------------------------------------------------------------------------
 RELIST_WINDOW_DAYS = 7  # how close together the old and new listing must be
 RELIST_TITLE_SIMILARITY = 0.8  # 0 to 1; how alike the titles must be (1 = identical)
+# An alert gets "⚠️ Possible duplicate listing (same seller?)" when another listing with the
+# same asking price and a title this similar (RELIST_TITLE_SIMILARITY) was alerted by any scan
+# (hourly, daily, backlog) within this many hours. See recent_alerts.py.
+DUPLICATE_WINDOW_HOURS = 24
 
 # ---------------------------------------------------------------------------
 # Health check: warn on Discord when a run finds far fewer listings than usual.

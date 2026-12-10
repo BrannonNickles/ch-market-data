@@ -23,10 +23,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Get the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -37,7 +37,7 @@ jobs:
       # The hunter's memory (last run time, listings already handled) lives in
       # GitHub's cache, not in the repo. Each run restores the newest copy...
       - name: Restore memory
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: state/
           key: hunt-state-${{ github.run_id }}
@@ -53,7 +53,7 @@ jobs:
       # ...and saves a new copy (cache entries can't be overwritten, so each run gets its own key).
       - name: Save memory
         if: always() && hashFiles('state/hunt_state.json') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: state/
           key: hunt-state-${{ github.run_id }}

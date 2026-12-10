@@ -23,20 +23,20 @@ jobs:
     timeout-minutes: 20 # ~2.5 s between alerts
     steps:
       - name: Get the code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # The data lives in the private repo ch-market-data-private (listings
       # include seller IDs). DATA_REPO_TOKEN is a fine-grained token limited to
       # that one repo (Contents: read and write), so it can't touch anything else.
       - name: Get the data (private repo)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: BrannonNickles/ch-market-data-private
           token: ${{ secrets.DATA_REPO_TOKEN }}
           path: data
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip

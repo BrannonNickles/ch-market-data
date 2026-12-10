@@ -198,7 +198,23 @@ def shares_a_word(row, title):
     """
     t = near_miss_text(title)
     words = list(row["name_words"]) + [p for group in row["keywords"] for p in group]
-    return any(phrase_in(w, t) for w in words if distinctive(w))
+    for w in words:
+        if not distinctive(w) or not phrase_in(w, t):
+            continue
+        # "horseshoe" only counts with the row's item word (sweatpants, zip...).
+        if normalize(w) in config.NEAR_MISS_ITEM_WORD_ONLY:
+            if not any(phrase_in(i, t) for i in item_words(row)):
+                continue
+        return True
+    return False
+
+
+def item_words(row):
+    """The row's item-type words for the horseshoe rule (config.NEAR_MISS_ITEM_WORDS), or [] if none."""
+    for fragment, words in config.NEAR_MISS_ITEM_WORDS:
+        if fragment.lower() in row["name"].lower():
+            return words
+    return []
 
 
 def total_price(listing):

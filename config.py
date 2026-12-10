@@ -106,6 +106,18 @@ NEAR_MISS_GENERIC_WORDS = {
     "beanie", "watch", "knit",
 }
 
+# "horseshoe" is on lots of Chrome Hearts pieces (tees, leggings, tanks...), so
+# for near misses it only counts when the title also has the row's item word.
+# Matched against the row name: the first fragment the name contains wins.
+# A horseshoe row not listed here never gets a near miss from "horseshoe".
+NEAR_MISS_ITEM_WORD_ONLY = {"horseshoe", "horse shoe"}
+NEAR_MISS_ITEM_WORDS = [
+    ("Sweatpants", ["sweatpants", "sweat pants", "joggers"]),
+    ("Crewneck", ["crewneck", "crew neck", "sweatshirt"]),
+    ("Zip-Up", ["zip"]),
+    ("Pullover", ["pullover", "hoodie"]),
+]
+
 # "Offer target": a confirmed match priced ABOVE its price line (so not a possible
 # deal), but whose total is at or under this many times the 30%-return max total
 # (max offer + shipping). Close enough that an offer could work.

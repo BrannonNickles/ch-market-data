@@ -608,3 +608,25 @@ def test_matcher_must_answer_a_variant():
     item = matcher.answer_schema(rows)["properties"]["matches"]["items"]
     assert item["properties"]["variant"] == {"type": "string"} and "variant" in item["required"]
     assert "color or colorway you see in the photo" in matcher.INSTRUCTIONS
+
+
+def test_horseshoe_needs_the_rows_item_word():
+    rows = rows_by_name()
+    sweats = rows["Horseshoe Old English Sweatpants"]
+    crew = rows["Horseshoe Crewneck Sweatshirt with Floral Cross Sleeves"]
+    zip_up = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (black)"]
+    pullover = rows["Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie"]
+    # Horseshoe on something else (tee, leggings, tank): not a near miss for any of them.
+    for row in (sweats, crew, zip_up, pullover):
+        assert not watchlist.shares_a_word(row, "Chrome Hearts Horseshoe Tee")
+        assert not watchlist.shares_a_word(row, "Chrome Hearts Horseshoe Logo Leggings")
+    # With the row's own item word it counts.
+    assert watchlist.shares_a_word(sweats, "Chrome Hearts Horseshoe Joggers")
+    assert watchlist.shares_a_word(sweats, "Chrome Hearts Horse Shoe Sweat Pants")
+    assert watchlist.shares_a_word(crew, "Chrome Hearts Horseshoe Crew Neck")
+    assert watchlist.shares_a_word(zip_up, "Chrome Hearts Horseshoe Thermal Zip Up")
+    assert watchlist.shares_a_word(pullover, "Chrome Hearts Horseshoe Hoodie")
+    # ...but only its own: a horseshoe zip-up isn't a near miss for the sweatpants row.
+    assert not watchlist.shares_a_word(sweats, "Chrome Hearts Horseshoe Zip Up")
+    # Other design words are unaffected.
+    assert watchlist.shares_a_word(rows["Vertical Logo Old English Sleeve Zip Hoodie"], "Chrome Hearts Vertical Logo Tee")

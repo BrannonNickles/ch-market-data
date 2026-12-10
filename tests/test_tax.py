@@ -19,7 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 def tax_on(monkeypatch):
     monkeypatch.setattr(config, "SALES_TAX_RATE", 0.07)  # overrides conftest's "no tax" default
     monkeypatch.setattr(config, "TAX_SHIPPING", True)
-    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "watchlist.csv"))
+    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "tests/fixtures/watchlist.csv"))  # frozen copy: prices don't move under the tests
 
 
 def test_tax_on_price_and_shipping_only_if_set(monkeypatch):

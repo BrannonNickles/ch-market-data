@@ -196,7 +196,9 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None):
     under = 1 - total / row["typical"]
     price_bits = [f"Typical {money(row['typical'])}"]
     if row.get("usual_low") is not None and row.get("usual_high") is not None:
-        price_bits.append(f"usually {money(row['usual_low'])}–{money(row['usual_high'])}")
+        # Grailed-only ranges are the default; say so when the range comes from every store Chromepedia tracks.
+        where = " (all stores)" if row.get("range_source") == "all stores" else ""
+        price_bits.append(f"usually {money(row['usual_low'])}–{money(row['usual_high'])}{where}")
     price_bits.append(f"{under:.0%} under" if under >= 0 else f"{-under:.0%} over")
 
     listing_text = f"{money(price)} + {money(shipping)} ship + {money(tax)} est. tax = **{money(total)}**"

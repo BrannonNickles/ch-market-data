@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parent.parent
 @pytest.fixture(autouse=True)
 def real_watchlist(monkeypatch):
     # Use the real watchlist.csv, wherever pytest is run from.
-    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "watchlist.csv"))
+    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "tests/fixtures/watchlist.csv"))  # frozen copy: prices don't move under the tests
 
 
 def rows_by_name():
@@ -52,21 +52,47 @@ def test_rows_without_price_or_out_of_scope_are_skipped(tmp_path, monkeypatch):
     assert names == ["Priced Hat"]
 
 
+def real_rows():
+    """The real watchlist.csv (other tests use the frozen copy in tests/fixtures)."""
+    return {r["name"]: r for r in watchlist.load_watchlist(REPO / "watchlist.csv")}
+
+
 def test_real_watchlist_loads_priced_in_scope_rows():
-    rows = rows_by_name()
+    rows = real_rows()
     assert "Cox Ucker Glasses" not in rows  # eyewear: not collected
-    assert rows["Baby Fat Pendant"]["typical"] == 1298
     assert "Cross Patch Levi's Jeans (light blue)" not in rows  # price cleared: skipped
     assert len(rows) == 23
     # Colorways that sell for different prices are their own rows (2026-12-10).
-    assert rows["Stacked Logo Acrylic Watch Cap (red)"]["typical"] == 325
-    assert rows["CH Acrylic Watch Cap (black)"]["typical"] == 466
     assert rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie (white)"]["short_name"] == "Horseshoe Floral Zip-Up (white)"
     assert "white is a separate row" in rows["Neck Logo Old English Sleeve Pocket Long Sleeve (black)"]["notes"]
     assert "all colorways count" in rows["CH Hollywood Patch Trucker Hat"]["notes"]
     assert "White sells ~20% lower (few sales)." in rows["Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie"]["alert_note"]
-    assert rows["Baby Fat Pendant"]["usual_low"] == 944 and rows["Baby Fat Pendant"]["usual_high"] == 1644
-    assert rows["CH Hollywood Patch Trucker Hat"]["usual_low"] is None  # blank = unknown
+
+
+def test_real_watchlist_uses_grailed_medians():
+    # 2026-12-10: typical = median of the last 6 months' Grailed sales where there are 8+,
+    # usual range = the middle half of those sales.
+    rows = real_rows()
+    fuck = rows["FUCK Hollywood USA Box Patch Trucker Hat"]
+    assert (fuck["typical"], fuck["usual_low"], fuck["usual_high"], fuck["range_source"]) == (300, 239, 380, "grailed")
+    assert rows["Baby Fat Pendant"]["typical"] == 962
+    assert rows["Dagger Pendant (silver)"]["typical"] == 440  # raised only after confirming the same product page
+    # Under 8 Grailed sales, or a doubtful product page: price kept, range from all stores.
+    purple = rows["Stacked Logo Acrylic Watch Cap (purple)"]
+    assert (purple["typical"], purple["range_source"]) == (417, "all stores")
+    assert (rows["6mm Spacer Ring (silver)"]["typical"], rows["6mm Spacer Ring (silver)"]["range_source"]) == (813, "all stores")
+    assert all(r["range_source"] in ("grailed", "all stores") for r in rows.values())
+    assert not any("(usually $" in r["notes"] for r in rows.values())  # old ranges gone from the notes
+
+
+def test_all_store_range_is_labelled_in_the_alert():
+    rows = real_rows()
+    purple = rows["Stacked Logo Acrylic Watch Cap (purple)"]
+    l = listing("Chrome Hearts stacked beanie", 300, category="hats")
+    assert "usually $330–$435 (all stores)" in fields_of(hunt.build_alert(l, purple, match(purple["name"])))["📊 Price"]
+    fuck = rows["FUCK Hollywood USA Box Patch Trucker Hat"]
+    price = fields_of(hunt.build_alert(l, fuck, match(fuck["name"])))["📊 Price"]
+    assert "usually $239–$380 ·" in price and "all stores" not in price
 
 
 def test_keywords_and_name_words():

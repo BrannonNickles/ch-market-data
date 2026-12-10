@@ -20,7 +20,7 @@ SWEATS = "Horseshoe Old English Sweatpants"
 
 @pytest.fixture(autouse=True)
 def setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "watchlist.csv"))  # the real watchlist
+    monkeypatch.setattr(config, "WATCHLIST_CSV", str(REPO / "tests/fixtures/watchlist.csv"))  # frozen copy: prices don't move under the tests
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))  # never the real data/
 
 

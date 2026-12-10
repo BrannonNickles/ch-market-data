@@ -2,7 +2,8 @@
 The watchlist and the free pre-filter.
 
 watchlist.csv lists pieces we want to catch cheap, with a typical sold price
-(from Chromepedia for now) and title keywords. Before any listing goes to
+(from Chromepedia for now: the median of recent Grailed sales where it has
+8+ of them, since we resell on Grailed) and title keywords. Before any listing goes to
 Claude, this file checks it cheaply against every watchlist row:
 
   1. Category: the listing's category fits the row (hats, jewelry, clothing).
@@ -16,11 +17,13 @@ Claude, this file checks it cheaply against every watchlist row:
                trucker hat that way, so keywords decide (changed 2026-12-10).
   3. Price:    price + US shipping is at or under the row's "price line": the
                LOWER of 80% of the typical sold price and usual_low (the
-               bottom of Chromepedia's "most sales land between" range).
+               bottom of the usual range: the middle half of recent Grailed
+               sales, or Chromepedia's all-store range where range_source
+               says "all stores").
                With no usual_low, the line is just 80% of typical.
-               Example: Baby Fat, typical $1,298, usual_low $944. 80% is
-               $1,038, so the line is $944: below that is cheaper than
-               almost anyone pays, not just cheaper than average.
+               Example: Cemetery Cross trucker, typical $799, usual_low $612.
+               80% is $639, so the line is $612: below that is cheaper than
+               most Grailed buyers pay, not just cheaper than average.
                Listings a bit above the price line also pass, up to the
                "offer target" line: OFFER_TARGET_RATIO_HOURLY (or _DAILY)
                x the most we could pay in total for a 30% return. Those
@@ -147,6 +150,8 @@ def load_watchlist(path=None):
                 # Chromepedia's "most sales land between" range; None where we don't have it.
                 "usual_low": optional_number(r.get("usual_low")),
                 "usual_high": optional_number(r.get("usual_high")),
+                # "grailed" (middle half of Grailed sales) or "all stores" (Chromepedia's range across every store).
+                "range_source": (r.get("range_source") or "").strip(),
                 "checked_on": (r.get("checked_on") or "").strip(),
                 "notes": (r.get("notes") or "").strip(),  # for Claude (and us)
                 "short_name": (r.get("short_name") or "").strip() or r["name"].strip(),  # alert titles

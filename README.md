@@ -137,6 +137,7 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Collector saves shipping** (2026-12-10). New `shipping` column in `listings.csv`: the seller's US shipping (blank if they don't ship to the US), refreshed by the daily lookup. Existing rows were filled once from the raw backups (`scripts/backfill_shipping.py`, no requests).
 - [x] **"🟢 Dropped into deal range" section** (2026-12-10). At the top of the daily post: watchlist listings of any age whose price dropped since yesterday (from `price_changes.csv`) and whose total is now at or under their price line, Claude-confirmed with the same saved answers, showing old price → new price. Very cheap ones say "check authenticity". Fills the gap where a listing got cheap after the hourly hunter saw it.
 - [x] **Tighter hat keywords** (2026-12-10). Cemetery Cross trucker → `cemetery`, CH Hollywood trucker → `hollywood` (no standalone `trucker`). Rows with keywords are now decided by keywords only; name words are a fallback for rows without keywords (and still feed the near-miss log). Keyword candidates in 30 days of listings: 196 → 38.
+- [ ] **One-time backlog scan** (`backlog.py`, run by hand with the "Backlog scan (one-time)" workflow). The hourly hunter only sees new listings, so watchlist pieces listed before it started were never checked. Reads `listings.csv` only (no Grailed requests): listings under 21 days use the hourly ratio (1.30), 21+ days the daily ratio (1.45). Claude confirms with the same saved answers, and the post goes to `#ch-deals` with "Backlog listings have sat unsold. Check authenticity and condition carefully." on top (split into parts if Discord's length limit needs it). What it posts is saved to `offer_targets_posted.csv`, so the daily post doesn't repeat it. Free dry run (2026-12-10): 68 keyword candidates before Claude.
 - [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords, the price line (80% ratio / usual_low) and the offer-target ratios. Move offer targets to their own channel if they crowd out possible deals.
 
 **Phase 3: Build the base.**
@@ -245,6 +246,7 @@ storage.py             data files: merge, de-dupe, price history, relist detecti
 alerts.py              Discord messages (errors, and deals to their own channel)
 hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal / offer-target alerts
 offer_targets.py       daily post: drops into deal range, and stale price-dropped pieces near our max offer
+backlog.py             one-time scan of already-listed pieces in the deal / offer-target range
 watchlist.py           reads watchlist.csv; the free keyword and price pre-filter
 watchlist.csv          pieces to watch: typical sold price, usual range, notes, title keywords
 matcher.py             Claude Haiku confirms which watchlist piece a listing is

@@ -1,0 +1,52 @@
+# ONE-TIME backlog scan: watchlist listings from before the hourly hunter
+# started, priced in the possible-deal or offer-target range. Reads
+# data/listings.csv only (no Grailed requests), asks Claude about listings it
+# hasn't seen, posts one summary to #ch-deals, and saves what it posted so the
+# daily post doesn't repeat it. Run it by hand, after the daily collect.
+name: Backlog scan (one-time)
+
+on:
+  workflow_dispatch: # "Run workflow" button only, never scheduled
+
+permissions:
+  contents: write # saves data/watchlist_matches.csv and data/offer_targets_posted.csv
+
+concurrency:
+  group: collect # waits for a running daily collect, so their data saves never clash
+  cancel-in-progress: false
+
+jobs:
+  backlog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install packages
+        run: pip install -r requirements.txt
+
+      - name: Backlog scan
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEALS_WEBHOOK_URL: ${{ secrets.DEALS_WEBHOOK_URL }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }} # errors only
+        run: python backlog.py
+
+      - name: Save data to the repository
+        run: |
+          git config user.name "ch-market-data bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/
+          if git diff --cached --quiet; then
+            echo "No data changes to save."
+          else
+            git commit -m "Data: backlog scan $(date -u +%Y-%m-%d)"
+            git push
+          fi

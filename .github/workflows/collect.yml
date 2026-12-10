@@ -2,10 +2,13 @@
 # back into this repository (everything under data/).
 name: Daily collect
 
+# Started every day at 9:17 AM Eastern (America/New_York, so it stays 9:17
+# through daylight saving) by cron-job.org (GitHub's own schedule didn't fire
+# reliably). cron-job.org calls GitHub's API with a fine-grained token
+# (ch-market-data only, Actions: read and write), which is the same as pressing
+# "Run workflow". No schedule here, so runs are never doubled.
 on:
-  schedule:
-    - cron: "17 14 * * *" # every day at 14:17 UTC (an off-the-hour minute, when GitHub is less busy)
-  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+  workflow_dispatch: # the "Run workflow" button, also what cron-job.org triggers
 
 permissions:
   contents: write # lets the workflow commit the new data

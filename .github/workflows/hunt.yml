@@ -3,10 +3,12 @@
 # Light by design: about 2-3 Grailed requests and at most one Claude request per run.
 name: Hourly hunt
 
+# Started every hour at minute 37 by cron-job.org (GitHub's own schedule
+# didn't fire reliably). cron-job.org calls GitHub's API with a fine-grained
+# token (ch-market-data only, Actions: read and write), which is the same as
+# pressing "Run workflow". No schedule here, so runs are never doubled.
 on:
-  schedule:
-    - cron: "37 * * * *" # every hour at minute 37 (UTC; an off-the-hour minute)
-  workflow_dispatch: # adds a "Run workflow" button on the Actions tab
+  workflow_dispatch: # the "Run workflow" button, also what cron-job.org triggers
 
 permissions:
   contents: read # this workflow never writes to the repository

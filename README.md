@@ -211,8 +211,13 @@ Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shi
    - `DEALS_WEBHOOK_URL`: possible deals from the hourly hunter (its own channel, e.g. `#ch-deals`).
    - `ANTHROPIC_API_KEY`: Claude API key for the hunter's matching (set a monthly spend limit in the Claude Console).
 3. Settings → Actions → General → Workflow permissions → **Read and write**.
-4. Actions tab → **Daily collect** → **Run workflow** once to start collecting. After that it runs every day at 14:17 UTC (9:17 AM Eastern in winter, 10:17 AM in summer).
-5. Actions tab → **Hourly hunt** → **Run workflow** once to check it works. After that it runs every hour at minute 37.
+4. Actions tab → **Daily collect** → **Run workflow** once to start collecting, and **Hourly hunt** → **Run workflow** once to check it works.
+5. **Scheduling is done by cron-job.org, not GitHub** (GitHub's own schedule never fired for either workflow, checked 2026-12-10). The workflows have no `schedule:`, only the **Run workflow** trigger, so nothing runs twice.
+   - Token: GitHub → Settings → Developer settings → Fine-grained tokens. Repository access: only `ch-market-data`. Permissions: **Actions: Read and write** (Metadata read-only is added automatically). It expires: renew it before the date and paste the new one into both jobs.
+   - Two cron-job.org jobs, each a `POST` to `https://api.github.com/repos/BrannonNickles/ch-market-data/actions/workflows/<file>/dispatches` with body `{"ref":"main"}` and headers `Authorization: Bearer <token>`, `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28`. GitHub answers 204 when it worked.
+     - `hunt.yml`: every hour at minute 37.
+     - `collect.yml`: every day at 9:17, time zone America/New_York (stays 9:17 AM Eastern all year).
+   - Check: Actions tab shows the runs as **workflow_dispatch**.
 
 **Hourly hunter, on your own computer:** `python hunt.py --dry-run --no-ai` prints the alerts it would send, without Claude or Discord. Drop `--no-ai` to use Claude (needs `ANTHROPIC_API_KEY`). Add `--since-minutes 600` to look further back.
 

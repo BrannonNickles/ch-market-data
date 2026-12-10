@@ -28,3 +28,16 @@ Collect Chrome Hearts listings (active and sold) from resale marketplaces, match
 - Keep code simple and well commented. Prefer small working steps Brannon can test over big rewrites.
 - When something needs Brannon to do it (GitHub settings, secrets, running a workflow), give exact click-by-click steps.
 - Test code before handing it over, and say honestly what couldn't be tested.
+
+## Current state and gotchas (as of 2026-12-10)
+
+- **Built:** Grailed collector (`run_all.py`), hourly deal hunter (`hunt.py`), daily offer-target post (`offer_targets.py`), one-time backlog scan (`backlog.py`). The README roadmap has the details and dates.
+- **Data is private.** Collected data lives in the private repo `ch-market-data-private`, cloned locally into `data/` (gitignored here). Workflows check it out with the `DATA_REPO_TOKEN` secret (fine-grained, that repo only, Contents: Read and write). Never commit data or real seller IDs to this public repo. Tests use the fake seller ID 999001.
+- **Schedules come from cron-job.org,** not GitHub's `schedule:`. It triggers each workflow's "Run workflow" button: collect at 9:17, hunt at minute 37 every hour.
+- **Tests:** `.venv/bin/python -m pytest -q`. They use the frozen `tests/fixtures/watchlist.csv`, not the real watchlist, and a temp data folder (`tests/conftest.py`). Sales tax is off by default in tests.
+- **Watchlist prices** (`watchlist.csv`): typical = median of the last 6 months of Grailed sales on Chromepedia when there are 8+ of them, otherwise "all stores". Never raise a row's price without confirming it is the same product.
+- **Near misses** (log only, never Discord) need a distinctive design word: `NEAR_MISS_GENERIC_WORDS` and `NEAR_MISS_ITEM_WORDS` in `config.py`. "Horseshoe" and "vertical" count only with the row's item word; "crew neck" and "V-neck" are collars.
+- **Possible-duplicate warning:** every scan writes its own `recent_alerts/<scan>.csv` in the private repo and reads all three. The workflows pull before pushing and retry.
+- **Daily posted records** (`offer_targets_posted.csv`) are kept until the listing sells, is removed or is relisted. Don't prune them on any other rule.
+- **Still to check:** the first 9:17 collect on cron-job.org (2026-12-11); the hourly hunt's first push of `recent_alerts/hourly.csv`; Haiku's colour (`variant`) answers in real alerts.
+- **Still to do (Brannon):** send the GitHub Support message to purge the old data history from the public repo; the cousin re-clones this repo (history was rewritten) and gets added to the private repo.

@@ -221,6 +221,23 @@ def test_apparel_keywords_need_a_design_word():
     assert not watchlist.words_match(tee, "Chrome Hearts Pocket Tee")
 
 
+def test_near_miss_titles_now_match():
+    # Two real titles the near-miss log caught on 2026-12-10.
+    rows = rows_by_name()
+    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]
+    tee = rows["Neck Logo Pocket Tee"]
+    assert watchlist.words_match(floral_zip, "Chrome hearts floral hoodie Zip-Up")
+    assert watchlist.words_match(tee, "Chrome hearts T-Shirt Neckline Script")
+    assert watchlist.words_match(tee, "Chrome Hearts Neck Script Tee")
+    assert not watchlist.words_match(floral_zip, "Chrome Hearts Floral Hoodie")  # no zip: not this row
+    assert "confirm from the photo" in floral_zip["notes"]  # Claude is told to check the print
+    # Both are cheap enough to reach Claude (offer targets at the hourly ratio).
+    hoodie = listing("Chrome hearts floral hoodie Zip-Up", 1769, category="tops", shipping=0)
+    shirt = listing("Chrome hearts T-Shirt Neckline Script", 294, category="tops", shipping=0, lid="2")
+    cand = {l["listing_id"]: [r["name"] for r in rs] for l, rs in watchlist.prefilter([hoodie, shirt], list(rows.values()))[0]}
+    assert floral_zip["name"] in cand["1"] and tee["name"] in cand["2"]
+
+
 # ---------------------------------------------------------------------------
 # Offer math
 # ---------------------------------------------------------------------------

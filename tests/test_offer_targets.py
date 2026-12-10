@@ -50,10 +50,11 @@ class FakeClaude:
                                   "reason": "title and photo match", "flag": ""} for l, _ in candidates}
 
 
-def run(listings, claude=None, today=TODAY):
+def run(listings, claude=None, today=TODAY, drops=None):
     sent = []
     claude = claude or FakeClaude()
-    summary = offer_targets.run(listings=listings, match_fn=claude, send_fn=sent.append, today=today)
+    summary = offer_targets.run(listings=listings, match_fn=claude, send_fn=sent.append, today=today,
+                                drops=drops or {})
     return summary, sent, claude
 
 
@@ -93,11 +94,11 @@ def test_sorted_by_days_listed_with_all_the_numbers():
     _, sent, _ = run(listings)
     text = sent[0]["description"]
     assert text.index("/listings/2)") < text.index("/listings/1)")  # 131 days before 30 days
-    first = text.split("\n\n")[0]
+    first = text.split("\n\n")[1]  # [0] is the section heading
     # price + shipping = total, drops, days, both max offers ($741 typical, $15 shipping), gap
     assert "$560 + $15 = $575 · 1 drop · 131 days · max offer 30%: $471 / 25%: $491 · asking is $89 above" in first
     assert "2 drops · 30 days" in text
-    assert sent[0]["title"] == "🎯 Offer targets: 2 new or price-dropped"
+    assert sent[0]["title"] == "Daily: 🎯 2 offer targets new or price-dropped"
     assert "999001" not in json.dumps(sent)  # never seller details
 
 
@@ -168,3 +169,60 @@ def test_dry_run_with_no_ai_saves_nothing(capsys):
                       save_matches=False)
     assert offer_targets.read_csv(config.WATCHLIST_MATCHES_CSV) == {}  # stand-in answers never saved
     assert list(offer_targets.read_csv(config.OFFER_TARGETS_POSTED_CSV)) == ["1"]
+
+
+
+# ---------------------------------------------------------------------------
+# 🟢 Dropped into deal range
+# ---------------------------------------------------------------------------
+
+def test_drop_into_deal_range_is_its_own_top_section():
+    listings = listings_of(
+        row(1, price=450, listed="2026-12-01", drops=1),  # $465 total <= $488 price line, dropped from $600
+        row(2, price=560),                                # an offer target, for the second section
+    )
+    _, sent, _ = run(listings, drops={"1": 600.0})
+    post = sent[0]
+    assert post["title"] == "Daily: 🟢 1 dropped into deal range · 🎯 1 offer targets new or price-dropped"
+    text = post["description"]
+    assert text.startswith("**🟢 Dropped into deal range**")
+    assert text.index("/listings/1)") < text.index("**🎯 Offer targets**") < text.index("/listings/2)")
+    # old price -> new price, total, days listed (any age counts here), both max offers
+    assert "$600 → **$450** + $15 = $465 · 9 days · max offer 30%: $471 / 25%: $491" in text
+    assert "price line $488" in text
+
+
+def test_drop_that_stays_above_the_price_line_is_not_in_the_deal_section():
+    listings = listings_of(row(1, price=520, listed="2026-12-01"))  # $535: dropped, still over $488
+    summary, sent, _ = run(listings, drops={"1": 600.0})
+    assert summary["deal_drops"] == 0 and sent == []  # 9 days old: not an offer target either
+
+
+def test_deal_drop_needs_claude_and_uses_the_saved_answers():
+    listings = listings_of(row(1, price=450, listed="2026-12-01"))
+    summary, sent, _ = run(listings, claude=FakeClaude(answer="none"), drops={"1": 600.0})
+    assert summary["deal_drops"] == 0 and sent == []
+    # Next day it drops again: the saved "none" is used, Claude isn't asked again.
+    listings[("grailed", "1")]["last_price"] = 400.0
+    summary, sent, claude = run(listings, drops={"1": 450.0}, today=date(2026, 12, 11))
+    assert summary["deal_drops"] == 0 and claude.asked == []
+
+
+def test_very_cheap_drop_says_check_authenticity():
+    listings = listings_of(row(1, price=250, listed="2026-12-01"))  # $265 <= 40% of $741
+    _, sent, _ = run(listings, drops={"1": 600.0})
+    assert "⚠️ check authenticity" in sent[0]["description"]
+
+
+def test_price_drops_are_read_from_todays_price_changes(tmp_path):
+    (tmp_path / "price_changes.csv").write_text(
+        "platform,listing_id,date,old_price,new_price\n"
+        "grailed,1,2026-12-09,700,650\n"   # yesterday: ignored
+        "grailed,1,2026-12-10,650,600\n"   # today's first change: yesterday's price was 650
+        "grailed,1,2026-12-10,600,450\n"
+        "grailed,2,2026-12-10,400,500\n"   # a rise: not a drop
+    )
+    assert offer_targets.read_price_drops(TODAY) == {"1": 650.0}
+    listings = listings_of(row(1, price=450, listed="2026-12-01"))
+    summary = offer_targets.run(listings=listings, match_fn=FakeClaude(), send_fn=lambda e: None, today=TODAY)
+    assert summary["deal_drops"] == 1

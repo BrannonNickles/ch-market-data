@@ -6,11 +6,14 @@ watchlist.csv lists pieces we want to catch cheap, with a typical sold price
 Claude, this file checks it cheaply against every watchlist row:
 
   1. Category: the listing's category fits the row (hats, jewelry, clothing).
-  2. Words:    the title has enough of the row's name words (60%), OR any one
-               of its keywords. Keyword format, from watchlist.csv:
+  2. Words:    the title has any one of the row's keywords. Keyword format,
+               from watchlist.csv:
                  "beanie, watch cap"   commas = alternatives, any one is enough
                  "levi + cross patch"  plus = all of these must appear
-               A row with a "+" keyword is decided by its keywords only.
+               Only a row with NO keywords falls back to its name words
+               (60% of them). Name words like "trucker" or "hat" are too
+               broad: "Cemetery Cross Patch Trucker Hat" matched any cross
+               trucker hat that way, so keywords decide (changed 2026-12-10).
   3. Price:    price + US shipping is at or under the row's "price line": the
                LOWER of 80% of the typical sold price and usual_low (the
                bottom of Chromepedia's "most sales land between" range).
@@ -149,7 +152,8 @@ def load_watchlist(path=None):
                 "keywords": keywords,
                 "name_words": name_words(r["name"]),
                 # A "+" keyword means "only these exact combinations count".
-                "keywords_only": any(len(g) > 1 for g in keywords),
+                # Rows with keywords are decided by them alone (see step 2 above).
+                "keywords_only": bool(keywords),
             })
     return rows
 

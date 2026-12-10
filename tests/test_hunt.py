@@ -77,6 +77,32 @@ def test_keywords_and_name_words():
     assert watchlist.words_match(dagger, "Chrome Hearts Dagger Ring")  # Claude sorts rings out
 
 
+def test_trucker_alone_no_longer_matches_the_hat_rows():
+    rows = rows_by_name()
+    cemetery, hollywood = rows["Cemetery Cross Patch Trucker Hat"], rows["CH Hollywood Patch Trucker Hat"]
+    assert watchlist.words_match(cemetery, "Chrome Hearts Cemetery Cross Trucker")
+    assert watchlist.words_match(hollywood, "Chrome Hearts Hollywood Trucker Hat")
+    # Real titles that used to match through "trucker" or the row's name words:
+    assert not watchlist.words_match(cemetery, "King taco triple cross trucker hat")
+    assert not watchlist.words_match(cemetery, "Chrome Hearts Matty Boy Chomper Patch Trucker Hat")
+    assert not watchlist.words_match(hollywood, "Chrome Hearts Box Patch Trucker Hat")
+    assert not watchlist.words_match(hollywood, "Chrome Hearts Trucker Hat")
+
+
+def test_name_words_only_for_rows_without_keywords(tmp_path):
+    csv_path = tmp_path / "w.csv"
+    csv_path.write_text(
+        "name,category,typical_sold_price,in_collector_scope,checked_on,notes,keywords\n"
+        "Cemetery Cross Patch Trucker Hat,hats,874,yes,2026-12-09,,cemetery\n"
+        "Matty Boy Chomper Patch Trucker Hat,hats,600,yes,2026-12-09,,\n"
+    )
+    with_kw, no_kw = watchlist.load_watchlist(csv_path)
+    assert with_kw["keywords_only"] and not no_kw["keywords_only"]
+    title = "Chrome Hearts Cross Patch Trucker Hat"  # 4 of the Cemetery row's 5 name words, no "cemetery"
+    assert not watchlist.words_match(with_kw, title)
+    assert watchlist.words_match(no_kw, "Chrome Hearts Matty Boy Chomper Trucker")  # 4 of 6 name words (60%)
+
+
 def test_plus_keyword_needs_all_words(tmp_path):
     # The Levi's row is skipped (no price), so test the "+" rule on a priced copy of it.
     csv_path = tmp_path / "w.csv"
@@ -110,9 +136,11 @@ def test_prefilter_price_line_and_near_misses():
     assert "CH Hollywood Patch Trucker Hat" in cand["1"]
     assert "CH Hollywood Patch Trucker Hat" not in cand.get("2", [])
     assert "3" in cand
+    # 2 is too pricey for Hollywood, and "trucker" alone no longer makes it a Cemetery
+    # candidate, but it shares "trucker" with the Cemetery row: a near miss (log only).
     # 4 is cheap for the hat rows and shares a word ("hat") without passing: a near miss.
     # 5 is cheap for the jewelry rows but shares no word with them: not logged at all.
-    assert [l["listing_id"] for l, _ in near] == ["4"]
+    assert [l["listing_id"] for l, _ in near] == ["2", "4"]
     assert "5" not in cand
 
 

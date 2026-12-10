@@ -135,6 +135,8 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Hourly offer-target tier** (2026-12-10). A confirmed match above its price line but with a total at or under `OFFER_TARGET_RATIO_HOURLY` (1.30) × the 30%-return max total gets a blue "🎯 Offer target" alert instead of "Possible deal", showing how far the asking price is above each max offer.
 - [x] **Daily "Offer targets" post** (`offer_targets.py`, 2026-12-10). Runs after the daily collect, no Grailed requests. Watchlist pieces listed 21+ days with at least one price drop, total within `OFFER_TARGET_RATIO_DAILY` (1.45) × the 30% max total, sorted by days listed, with link, price, drops, days listed and both max offers. Posts only new or newly price-dropped listings plus a "plus N still listed" line, and nothing on days with no changes. Claude is asked about each listing once (answers kept in `data/watchlist_matches.csv`; what was posted in `data/offer_targets_posted.csv`). Same `#ch-deals` channel for now.
 - [x] **Collector saves shipping** (2026-12-10). New `shipping` column in `listings.csv`: the seller's US shipping (blank if they don't ship to the US), refreshed by the daily lookup. Existing rows were filled once from the raw backups (`scripts/backfill_shipping.py`, no requests).
+- [x] **"🟢 Dropped into deal range" section** (2026-12-10). At the top of the daily post: watchlist listings of any age whose price dropped since yesterday (from `price_changes.csv`) and whose total is now at or under their price line, Claude-confirmed with the same saved answers, showing old price → new price. Very cheap ones say "check authenticity". Fills the gap where a listing got cheap after the hourly hunter saw it.
+- [x] **Tighter hat keywords** (2026-12-10). Cemetery Cross trucker → `cemetery`, CH Hollywood trucker → `hollywood` (no standalone `trucker`). Rows with keywords are now decided by keywords only; name words are a fallback for rows without keywords (and still feed the near-miss log). Keyword candidates in 30 days of listings: 196 → 38.
 - [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords, the price line (80% ratio / usual_low) and the offer-target ratios. Move offer targets to their own channel if they crowd out possible deals.
 
 **Phase 3: Build the base.**
@@ -237,7 +239,7 @@ collectors/grailed.py  Grailed collector
 storage.py             data files: merge, de-dupe, price history, relist detection
 alerts.py              Discord messages (errors, and deals to their own channel)
 hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal / offer-target alerts
-offer_targets.py       daily post: stale, price-dropped watchlist pieces near our max offer
+offer_targets.py       daily post: drops into deal range, and stale price-dropped pieces near our max offer
 watchlist.py           reads watchlist.csv; the free keyword and price pre-filter
 watchlist.csv          pieces to watch: typical sold price, usual range, notes, title keywords
 matcher.py             Claude Haiku confirms which watchlist piece a listing is

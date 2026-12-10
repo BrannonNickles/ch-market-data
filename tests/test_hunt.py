@@ -57,7 +57,9 @@ def test_real_watchlist_loads_priced_in_scope_rows():
     assert "Cox Ucker Glasses" not in rows  # eyewear: not collected
     assert rows["Baby Fat Pendant"]["typical"] == 1298
     assert "Cross Patch Levi's Jeans (light blue)" not in rows  # price cleared: skipped
-    assert len(rows) == 11
+    assert len(rows) == 17
+    assert rows["Baby Fat Pendant"]["usual_low"] == 944 and rows["Baby Fat Pendant"]["usual_high"] == 1644
+    assert rows["CH Hollywood Patch Trucker Hat"]["usual_low"] is None  # blank = unknown
 
 
 def test_keywords_and_name_words():
@@ -114,6 +116,54 @@ def test_prefilter_price_line_and_near_misses():
     assert "5" not in cand
 
 
+def test_price_line_is_lower_of_80_percent_and_usual_low():
+    rows = rows_by_name()
+    assert watchlist.price_line(rows["Baby Fat Pendant"]) == 944  # 80% of 1298 = 1038.4, usual_low lower
+    assert watchlist.price_line(rows["Paper Chain T-Bar Wallet Chain"]) == pytest.approx(1548.8)  # 80% lower than 1585
+    assert watchlist.price_line(rows["CH Hollywood Patch Trucker Hat"]) == 300  # no usual_low: 80% of 375
+
+
+def test_usual_low_tightens_the_prefilter():
+    rows = list(rows_by_name().values())
+    # Baby Fat: $1,000 + $15 = $1,015 is under 80% of typical ($1,038) but over usual_low ($944).
+    over = listing("Chrome Hearts Baby Fat Pendant", 1000, category="jewelry", lid="1")
+    at = listing("Chrome Hearts Baby Fat Pendant", 929, category="jewelry", lid="2")  # 929 + 15 = 944: at the line
+    candidates, _ = watchlist.prefilter([over, at], rows)
+    assert [l["listing_id"] for l, _ in candidates] == ["2"]
+
+    row = rows_by_name()["Baby Fat Pendant"]
+    assert hunt.drop_reason(over, row, match(row["name"])).startswith("over Baby Fat Pendant's $944 price line")
+    assert hunt.drop_reason(at, row, match(row["name"])) is None
+
+
+def test_apparel_keywords_need_a_design_word():
+    rows = rows_by_name()
+    sweats = rows["Horseshoe Old English Sweatpants"]
+    assert watchlist.words_match(sweats, "Chrome Hearts Horseshoe Logo Sweatpants Black")
+    assert watchlist.words_match(sweats, "Chrome Hearts Horseshoe Sweat Pants L")
+    assert not watchlist.words_match(sweats, "Chrome Hearts Sweatpants Black")  # garment word alone: no
+    assert not watchlist.words_match(sweats, "Chrome Hearts Horseshoe Hoodie")
+
+    zip_hoodie = rows["Vertical Logo Old English Sleeve Zip Hoodie"]
+    assert watchlist.words_match(zip_hoodie, "Chrome Hearts Vertical Logo Zip Up Hoodie")
+    assert not watchlist.words_match(zip_hoodie, "Chrome Hearts Vertical Logo Hoodie")
+    assert not watchlist.words_match(zip_hoodie, "Chrome Hearts Zip Up Hoodie")
+
+    floral_zip = rows["Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie"]
+    pullover = rows["Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie"]
+    assert watchlist.words_match(floral_zip, "CHROME HEARTS Floral Cross Horseshoe Zip Hoodie")
+    assert watchlist.words_match(pullover, "Chrome Hearts Horseshoe floral Hoodie")
+    assert not watchlist.words_match(pullover, "Chrome Hearts Hoodie Black")
+
+    crew = rows["Horseshoe Crewneck Sweatshirt with Floral Cross Sleeves"]
+    assert watchlist.words_match(crew, "Chrome Hearts Horseshoe Crewneck")
+    assert not watchlist.words_match(crew, "Chrome Hearts Crewneck Sweatshirt")
+
+    tee = rows["Neck Logo Pocket Tee"]
+    assert watchlist.words_match(tee, "Chrome hearts neck logo shirt")
+    assert not watchlist.words_match(tee, "Chrome Hearts Pocket Tee")
+
+
 # ---------------------------------------------------------------------------
 # Offer math
 # ---------------------------------------------------------------------------
@@ -147,6 +197,20 @@ def test_alert_label_deal_vs_check_authenticity():
     assert fake["title"].startswith("⚠️ Check authenticity")
     assert "deal" not in fake["title"].lower()
     assert all(e["footer"]["text"] == "Suggestion only, no offer has been sent." for e in (deal, fake))
+
+
+def test_alert_shows_usual_range_and_price_line_but_offers_use_typical():
+    row = rows_by_name()["Horseshoe Old English Sweatpants"]
+    embed = hunt.build_alert(listing("Horseshoe sweatpants", 400, category="bottoms"), row, match(row["name"]))
+    fields = {f["name"]: f["value"] for f in embed["fields"]}
+    assert fields["Usually sells"] == "$488 – $907"
+    assert fields["Price line"] == "$488"  # usual_low beats 80% of $741 ($593)
+    # Offers come from the $741 typical price, not the usual range.
+    assert f"${offers.max_offer(741, 0.30, 15):,}" in fields["Suggested max offer"]
+
+    hat = rows_by_name()["CH Hollywood Patch Trucker Hat"]  # no usual range: no "Usually sells" field
+    fields = {f["name"]: f["value"] for f in hunt.build_alert(listing("Hollywood trucker", 250), hat, match(hat["name"]))["fields"]}
+    assert "Usually sells" not in fields and fields["Price line"] == "$300"
 
 
 def test_alert_never_contains_seller_details():

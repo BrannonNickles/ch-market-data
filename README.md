@@ -130,7 +130,8 @@ Each phase starts when its gate is met, not on a fixed date. The data gates deci
 - [x] **Hourly deal hunter** (`hunt.py`, built 2026-12-10, secrets added). A free keyword and price filter, then one Claude Haiku call per hour to confirm matches (row notes included, so gold Baby Fats are rejected and chain length is flagged). Possible deals go to `#ch-deals` with the listing, Chromepedia's typical price, the percent under, and max offers at 25% and 30% return. Estimated $0.15–$1.80 a month. Adds `keywords` to `watchlist.csv` and a near-miss log (Actions log only).
 - [x] **Wallet chain category check** (2026-12-10). Grailed files Chrome Hearts wallet chains under both Jewelry (collected) and Wallets (not collected): 169 of 333 active ones are in Wallets. Adding Wallets would add about 7 listings a day, about 1 of them a wallet chain. Decided 2026-12-10: not added.
 - [ ] **Red-flag check on each deal.** A second Claude step looks at the title, description, photos and public seller stats (feedback count, account age, listing count; never seller names or IDs). It lists warning signs and the exact photos or questions to ask the seller. It never says an item is authentic.
-- [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords and the 80% price ratio.
+- [x] **Watchlist apparel + usual range** (2026-12-10). Six high-volume hoodies, sweatshirts, tees and sweatpants added (19 rows, 17 used). New `usual_low` / `usual_high` columns hold Chromepedia's "most sales land between" range. A listing is a possible deal only at or under the lower of 80% of typical and `usual_low` (80% of typical when blank). Offer math still uses the typical price.
+- [ ] **Tune the filters after a week.** Use the near-miss log to loosen or tighten keywords and the price line (80% ratio / usual_low).
 
 **Phase 3: Build the base.**
 - [ ] **Storage upkeep, by 2027-02-09.** `listings.csv` grows ~110 MB a year and GitHub refuses files over 100 MB; raw backups grow ~440 MB a year and GitHub recommends repos under 1 GB. Each run warns on Discord once `listings.csv` passes 40 MB.
@@ -233,7 +234,7 @@ storage.py             data files: merge, de-dupe, price history, relist detecti
 alerts.py              Discord messages (errors, and deals to their own channel)
 hunt.py                hourly deal hunter: newest listings → pre-filter → Claude → deal alerts
 watchlist.py           reads watchlist.csv; the free keyword and price pre-filter
-watchlist.csv          pieces to watch: typical sold price, notes, title keywords
+watchlist.csv          pieces to watch: typical sold price, usual range, notes, title keywords
 matcher.py             Claude Haiku confirms which watchlist piece a listing is
 offers.py              Grailed fees and suggested max offers
 scripts/explore_grailed.py   one-off script used to check how Grailed serves data

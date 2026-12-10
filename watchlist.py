@@ -11,7 +11,13 @@ Claude, this file checks it cheaply against every watchlist row:
                  "beanie, watch cap"   commas = alternatives, any one is enough
                  "levi + cross patch"  plus = all of these must appear
                A row with a "+" keyword is decided by its keywords only.
-  3. Price:    price + US shipping is at most 80% of the typical sold price.
+  3. Price:    price + US shipping is at or under the row's "price line": the
+               LOWER of 80% of the typical sold price and usual_low (the
+               bottom of Chromepedia's "most sales land between" range).
+               With no usual_low, the line is just 80% of typical.
+               Example: Baby Fat, typical $1,298, usual_low $944. 80% is
+               $1,038, so the line is $944: below that is cheaper than
+               almost anyone pays, not just cheaper than average.
 
 Passes all three: a candidate (goes to Claude to confirm).
 Passes category and price, shares at least one word with the row, but not
@@ -71,6 +77,24 @@ def parse_keywords(text):
     return groups
 
 
+def optional_number(text):
+    """'944' -> 944.0; blank -> None (unknown)."""
+    text = (text or "").strip()
+    return float(text) if text else None
+
+
+def price_line(row):
+    """
+    The most a listing (price + shipping) can cost and still be a possible deal:
+    the lower of 80% of typical and usual_low (just 80% of typical when usual_low is blank).
+    Offer math still uses the typical price; this only decides what's worth a look.
+    """
+    line = config.DEAL_MAX_RATIO * row["typical"]
+    if row.get("usual_low") is not None:
+        line = min(line, row["usual_low"])
+    return line
+
+
 def load_watchlist(path=None):
     """Read watchlist.csv. Returns only rows the hunter can use (priced and in scope)."""
     path = Path(path or config.WATCHLIST_CSV)
@@ -90,6 +114,9 @@ def load_watchlist(path=None):
                 "category": r["category"].strip(),
                 "our_categories": categories,
                 "typical": float(r["typical_sold_price"]),
+                # Chromepedia's "most sales land between" range; None where we don't have it.
+                "usual_low": optional_number(r.get("usual_low")),
+                "usual_high": optional_number(r.get("usual_high")),
                 "checked_on": (r.get("checked_on") or "").strip(),
                 "notes": (r.get("notes") or "").strip(),
                 "keywords": keywords,
@@ -140,7 +167,7 @@ def prefilter(listings, rows):
         for row in rows:
             if listing["category"] not in row["our_categories"]:
                 continue
-            if total > config.DEAL_MAX_RATIO * row["typical"]:
+            if total > price_line(row):
                 continue
             if words_match(row, listing["title"]):
                 matches.append(row)

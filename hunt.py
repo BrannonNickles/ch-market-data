@@ -146,6 +146,11 @@ def build_alert(listing, row, match):
         {"name": "Suggested max offer", "value": "\n".join(offer_lines), "inline": False},
         {"name": "Match", "value": f"{row['name']} ({match['confidence']}): {match['reason']}"[:1024], "inline": False},
     ]
+    # Right after "Under typical": Chromepedia's usual range (when we have it) and the price line used.
+    extra = [{"name": "Price line", "value": f"${watchlist.price_line(row):,.0f}", "inline": True}]
+    if row.get("usual_low") is not None and row.get("usual_high") is not None:
+        extra.insert(0, {"name": "Usually sells", "value": f"${row['usual_low']:,.0f} – ${row['usual_high']:,.0f}", "inline": True})
+    fields[3:3] = extra
     if match.get("flag"):
         fields.append({"name": "Check before offering", "value": match["flag"][:1024], "inline": False})
     if row["notes"]:
@@ -245,8 +250,8 @@ def drop_reason(listing, row, match):
         return f"Claude: {match['confidence']} confidence. {match['reason']}"
     if listing["category"] not in row["our_categories"]:
         return f"wrong category for {row['name']}. Claude: {match['reason']}"
-    if watchlist.total_price(listing) > config.DEAL_MAX_RATIO * row["typical"]:
-        return f"not under {config.DEAL_MAX_RATIO:.0%} of {row['name']}'s ${row['typical']:,.0f}. Claude: {match['reason']}"
+    if watchlist.total_price(listing) > watchlist.price_line(row):
+        return f"over {row['name']}'s ${watchlist.price_line(row):,.0f} price line. Claude: {match['reason']}"
     return None
 
 

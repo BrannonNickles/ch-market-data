@@ -87,7 +87,7 @@ WATCHLIST_CATEGORIES = {
 }
 
 # Pre-filter (free, no AI). A listing goes to Claude only if:
-DEAL_MAX_RATIO = 0.80  # price + US shipping is at most 80% of the typical sold price, and
+DEAL_MAX_RATIO = 0.80  # price + US shipping is at most 80% of the typical sold price (or the row's usual_low, if lower), and
 NAME_WORD_SHARE = 0.6  # its title has 60% of the row's name words, or any one of its keywords.
 # Words left out of name matching (they're in almost every title).
 NAME_FILLER_WORDS = {"ch", "chrome", "hearts", "silver", "the", "with", "of", "and"}

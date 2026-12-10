@@ -1,14 +1,20 @@
-name,category,typical_sold_price,sold_last_30d,in_collector_scope,source,checked_on,notes,keywords
-CH Hollywood Patch Trucker Hat,hats,375,37,yes,chromepedia most traded 30d,2026-12-09,#1 most traded 30d and all time,"hollywood, trucker"
-Stacked Logo Acrylic Watch Cap,hats,360,23,yes,chromepedia most traded 30d,2026-12-09,beanie,"stacked, beanie, watch cap, knit"
-CH Acrylic Watch Cap,hats,375,23,yes,chromepedia most traded 30d,2026-12-09,beanie,"beanie, watch cap, knit"
-6mm Spacer Ring (silver),jewelry,813,21,yes,chromepedia most traded 30d,2026-12-09,ring sizes vary - check size,"spacer, 6mm"
-CH Baseball Cap,hats,550,19,yes,chromepedia most traded 30d,2026-12-09,also top 3 all time,"baseball cap, ch cap, dad hat, embroidered cap"
-Dagger Pendant (silver),jewelry,400,15,yes,chromepedia most traded 30d,2026-12-09,also top 10 all time,dagger
-Cemetery Cross Patch Trucker Hat,hats,874,15,yes,chromepedia most traded 30d,2026-12-09,,"cemetery, trucker"
-Baby Fat Pendant,jewelry,1298,,yes,chromepedia most traded all time,2026-12-09,"silver only, gold/stone versions priced much higher, treat as different items","baby fat, babyfat"
-Paper Chain T-Bar Wallet Chain,jewelry,1936,,yes,chromepedia most traded all time,2026-12-09,"price varies by length, often listed as necklace; Grailed files wallet chains under Jewelry (collected) or Wallets (not collected, ~1 wallet chain a day), checked 2026-12-10","paper chain, t-bar, wallet chain"
-FUCK Hollywood USA Box Patch Trucker Hat,hats,495,,yes,chromepedia most traded all time,2026-12-09,,"fuck hollywood, box patch"
-Cross Patch Levi's Jeans (light blue),clothing,,22,yes,chromepedia most traded 30d,2026-12-09,"price varies by patch count, skipped until we have our own sold data",levi + cross patch
-Neck Logo Old English Sleeve Pocket Long Sleeve,clothing,500,21,yes,chromepedia most traded 30d,2026-12-09,now in scope - tops added,neck logo
-Cox Ucker Glasses,eyewear,1440,14,no,chromepedia most traded 30d,2026-12-09,outside collector scope - eyewear not collected,cox ucker
+name,category,typical_sold_price,usual_low,usual_high,sold_last_30d,in_collector_scope,source,checked_on,notes,keywords
+CH Hollywood Patch Trucker Hat,hats,375,,,37,yes,chromepedia most traded 30d,2026-12-09,#1 most traded 30d and all time,"hollywood, trucker"
+Stacked Logo Acrylic Watch Cap,hats,360,,,23,yes,chromepedia most traded 30d,2026-12-09,beanie,"stacked, beanie, watch cap, knit"
+CH Acrylic Watch Cap,hats,375,,,23,yes,chromepedia most traded 30d,2026-12-09,beanie,"beanie, watch cap, knit"
+6mm Spacer Ring (silver),jewelry,813,,,21,yes,chromepedia most traded 30d,2026-12-09,ring sizes vary - check size,"spacer, 6mm"
+CH Baseball Cap,hats,550,,,19,yes,chromepedia most traded 30d,2026-12-09,also top 3 all time,"baseball cap, ch cap, dad hat, embroidered cap"
+Dagger Pendant (silver),jewelry,400,,,15,yes,chromepedia most traded 30d,2026-12-09,also top 10 all time,dagger
+Cemetery Cross Patch Trucker Hat,hats,874,,,15,yes,chromepedia most traded 30d,2026-12-09,,"cemetery, trucker"
+Baby Fat Pendant,jewelry,1298,944,1644,,yes,chromepedia most traded all time,2026-12-09,"silver only, gold/stone versions priced much higher, treat as different items","baby fat, babyfat"
+Paper Chain T-Bar Wallet Chain,jewelry,1936,1585,2291,,yes,chromepedia most traded all time,2026-12-09,"price varies by length, often listed as necklace; Grailed files wallet chains under Jewelry (collected) or Wallets (not collected, ~1 wallet chain a day), checked 2026-12-10","paper chain, t-bar, wallet chain"
+FUCK Hollywood USA Box Patch Trucker Hat,hats,495,282,600,,yes,chromepedia most traded all time,2026-12-09,,"fuck hollywood, box patch"
+Cross Patch Levi's Jeans (light blue),clothing,,,,22,yes,chromepedia most traded 30d,2026-12-09,"price varies by patch count, skipped until we have our own sold data",levi + cross patch
+Neck Logo Old English Sleeve Pocket Long Sleeve,clothing,500,,,21,yes,chromepedia most traded 30d,2026-12-09,now in scope - tops added,neck logo
+Cox Ucker Glasses,eyewear,1440,,,14,no,chromepedia most traded 30d,2026-12-09,outside collector scope - eyewear not collected,cox ucker
+Horseshoe Chest Floral Cross Sleeve Zip-Up Hoodie,clothing,2055,1188,2942,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"198 sold last 12 months, 39 in last 90 days; price varies by size and condition (usually $1188-2942); zip-up only, the pullover is a different item","horseshoe + floral + zip, horseshoe + cross sleeve + zip"
+Neck Logo Pocket Tee,clothing,355,263,424,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"209 sold last 12 months, 27 in last 90 days; price varies by size and condition (usually $263-424); short sleeve only, long sleeve is a different item","neck logo, neck letters, neck lettering, neck scroll, logo neck"
+Vertical Logo Old English Sleeve Zip Hoodie,clothing,1506,1200,1800,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"148 sold last 12 months, 38 in last 90 days; price varies by size and condition (usually $1200-1800); zip-up only, the pullover is a different item",vertical + zip
+Horseshoe Chest & Back Floral Cross Sleeve Pullover Hoodie,clothing,1093,785,1400,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"148 sold last 12 months, 46 in last 90 days; price varies by size and condition (usually $785-1400); pullover only, the zip-up is a different item","horseshoe + floral + pullover, horseshoe + floral + hoodie"
+Horseshoe Old English Sweatpants,clothing,741,488,907,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"147 sold last 12 months, 31 in last 90 days; price varies by size and condition (usually $488-907); other horseshoe sweatpants (Deadly Doll, NOCTA camo, monogram) are different items","horseshoe + sweatpants, horseshoe + sweat pants, horseshoe + joggers, horse shoe + sweatpants"
+Horseshoe Crewneck Sweatshirt with Floral Cross Sleeves,clothing,971,750,1119,,yes,chromepedia most sales 12mo + 90d avg,2026-12-10,"109 sold last 12 months, 37 in last 90 days; price varies by size and condition (usually $750-1119); crewneck only, not hoodies","horseshoe + crewneck, horseshoe + crew neck, horseshoe + sweatshirt"

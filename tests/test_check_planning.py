@@ -125,6 +125,13 @@ def test_relists_are_flagged_before_checks_and_cost_no_request():
     assert listings[("grailed", "200")]["check_plan"] == "skip_price"
     assert listings[("grailed", "100")]["status"] == "sold"
     assert counts["checked"] == 1 and counts["skipped_price"] == 1 and counts["relisted"] == 1
+    assert counts["first_run"] == ""  # jewelry was already tracked
+
+
+def test_new_category_recorded_as_first_run():
+    listings = as_dict([tracked("100", category="hats")])  # only hats tracked; today brings jewelry
+    counts, _ = run_all.run_platform("grailed", FakeModule(), listings, "2026-12-10")
+    assert counts["first_run"] == "jewelry"
 
 
 # --- storage size warning ---

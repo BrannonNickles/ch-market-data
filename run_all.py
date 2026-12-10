@@ -32,22 +32,47 @@ COLLECTORS = {
 }
 
 
-def health_warnings(platform, counts, history):
+def normal_runs(platform, history):
+    """
+    The past runs that make a fair "recent average": this platform's runs
+    without an error, leaving out two kinds that would skew it:
+    - first runs: the platform's very first run, and any run that collected a
+      category for the first time (run log column first_run). Those pull in
+      every listing already up, e.g. 10,000+ the day tops and bottoms started.
+    - repeat runs: a second (third...) run on the same day only sees what was
+      posted since the first, so its counts are naturally small.
+    """
+    runs, dates_seen = [], set()
+    for i, r in enumerate(r for r in history if r["platform"] == platform):
+        date = r.get("date")
+        repeat = date is not None and date in dates_seen
+        dates_seen.add(date)
+        if i == 0 or r.get("first_run") or repeat or r.get("error"):
+            continue
+        runs.append(r)
+    return runs
+
+
+def health_warnings(platform, counts, history, today=None):
     """
     Spot runs that "worked" but look wrong, e.g. a site change that makes the
-    search return nothing. Compares today's numbers with recent runs.
+    search return nothing. Compares today's numbers with the average of recent
+    normal runs (see normal_runs). A repeat run on the same day isn't compared
+    (its counts are small by design), but still warns if a count is 0.
     """
     warnings = []
+    repeat_today = today is not None and any(r["platform"] == platform and r.get("date") == today for r in history)
+    normal = normal_runs(platform, history)
     for field in ("seen_in_search", "still_active"):
-        today = counts.get(field, 0)
-        past = [int(r[field]) for r in history if r["platform"] == platform and not r.get("error") and r.get(field)]
+        today_count = counts.get(field, 0)
+        past = [int(r[field]) for r in normal if r.get(field)]
         past = past[-config.LOW_COUNT_LOOKBACK_RUNS:]
-        if today == 0:
+        if today_count == 0:
             warnings.append(f"{platform}: {field} is 0 today")
-        elif past:
+        elif past and not repeat_today:
             average = sum(past) / len(past)
-            if today < average * config.LOW_COUNT_RATIO:
-                warnings.append(f"{platform}: {field} is {today}, under {config.LOW_COUNT_RATIO:.0%} of the recent average ({average:.0f})")
+            if today_count < average * config.LOW_COUNT_RATIO:
+                warnings.append(f"{platform}: {field} is {today_count}, under {config.LOW_COUNT_RATIO:.0%} of the recent average ({average:.0f})")
     # The collector hit its page limit, so some new listings may be missing.
     if counts.get("capped"):
         warnings.append(f"{platform}: hit the page limit for {counts['capped']}; some new listings may be missed "
@@ -78,6 +103,8 @@ def run_platform(platform, module, listings, today):
     """Run one platform's collector start to finish. Returns (counts, number of price changes)."""
     client = module.make_client()
     known = [lid for (p, lid) in listings if p == platform]
+    # Categories we already track, to spot one collected for the first time.
+    categories_before = {row["category"] for (p, _), row in listings.items() if p == platform}
     active = [lid for (p, lid), row in listings.items() if p == platform and row["status"] == "active"]
 
     # 1. New listings and which tracked ones are gone.
@@ -85,6 +112,7 @@ def run_platform(platform, module, listings, today):
     # Backup first, before any converting. A second run on the same day gets its own file.
     raw_path = storage.save_raw(platform, today, result["raw"])
     changes = storage.apply_results(listings, platform, result, today)
+    first_run = {row["category"] for (p, _), row in listings.items() if p == platform} - categories_before
     storage.append_rows("price_changes.csv", storage.PRICE_CHANGE_COLUMNS, changes)
 
     # 2. Relists first: these cost no request.
@@ -108,6 +136,7 @@ def run_platform(platform, module, listings, today):
         "checked": len(outcomes), "sold": outcomes.count("sold"), "removed": outcomes.count("removed"),
         "check_failed": outcomes.count("failed"), "check_backlog": backlog,
         "relisted": relisted, "requests": client.request_count,
+        "first_run": " ".join(sorted(first_run)),  # categories collected for the first time (skews the average)
     }
     return counts, len(changes)
 
@@ -124,7 +153,7 @@ def main():
             counts, n_changes = run_platform(platform, module, listings, today)
             log.update(counts)
             print(f"{platform}: {counts}, price changes: {n_changes}")
-            problems += health_warnings(platform, counts, history)
+            problems += health_warnings(platform, counts, history, today)
         except Exception as e:
             # One collector breaking must not stop the others.
             traceback.print_exc()

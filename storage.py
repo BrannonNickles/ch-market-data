@@ -43,7 +43,7 @@ LISTING_COLUMNS = [
 PRICE_CHANGE_COLUMNS = ["platform", "listing_id", "date", "old_price", "new_price"]
 RUN_LOG_COLUMNS = ["date", "platform", "seen_in_search", "new", "still_active", "gone", "relisted", "requests",
                    "error", "capped", "checked", "sold", "removed", "check_failed", "check_backlog",
-                   "skipped_price", "skipped_sample", "listings_csv_mb"]
+                   "skipped_price", "skipped_sample", "listings_csv_mb", "first_run"]
 
 NUMBER_COLUMNS = {"last_price": float, "shipping": float, "first_price": float, "price_drops": int,
                   "sold_price": float, "sold_shipping_price": float, "check_attempts": int,

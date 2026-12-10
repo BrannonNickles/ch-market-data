@@ -99,7 +99,7 @@ All of this is set in `config.py`.
 
 Other files in `data/`:
 - `price_changes.csv`: one row per price change (date, old price, new price).
-- `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, skipped checks, failed checks, requests made, errors, any category that hit the page limit, and the size of `listings.csv`.
+- `run_log.csv`: one row per run: listings seen, new, gone, checked, sold, removed, relisted, skipped checks, failed checks, requests made, errors, any category that hit the page limit, the size of `listings.csv`, and any category collected for the first time (`first_run`).
 - `raw/<platform>/YYYY-MM-DD.json.gz`: each day's untouched responses, compressed, so we can reprocess if the field mapping changes. A second run on the same day saves to `YYYY-MM-DD.run2.json.gz` (then `.run3`, and so on) instead of overwriting the first. About 1.2 MB a day once clothing is included (see Storage upkeep in the roadmap).
 
 ## What we can and can't see
@@ -221,8 +221,8 @@ Example: a piece sells for $800, so fees are $72 + $28.41 = $100.41, and $15 shi
    - `DEALS_WEBHOOK_URL`: possible deals from the hourly hunter (its own channel, e.g. `#ch-deals`).
    - `BACKLOG_WEBHOOK_URL` (optional): the one-time backlog scan's alerts. Left out, they go to the deals channel.
    - `ANTHROPIC_API_KEY`: Claude API key for the hunter's matching (set a monthly spend limit in the Claude Console).
-   - `DATA_REPO_TOKEN`: lets the workflows read and save the private data repo (next step).
-3. **Private data repo.** Create `ch-market-data-private` (Private, empty). Then a fine-grained token: GitHub → Settings → Developer settings → Fine-grained tokens → Repository access: only `ch-market-data-private`; Permissions: **Contents: Read and write** (Metadata read-only is added automatically). Save it as the `DATA_REPO_TOKEN` secret above. It expires: renew it before the date. This repo's own workflows only need read access (each workflow sets `contents: read`).
+   - `DATA_REPO_TOKEN`: lets the workflows read and save the private data repo. A fine-grained token with **Contents: Read and write** on `ch-market-data-private` only (next step).
+3. **Private data repo.** Create `ch-market-data-private` (Private, empty). Then a fine-grained token: GitHub → Settings → Developer settings → Fine-grained tokens → Repository access: only `ch-market-data-private`; Permissions → Repository permissions → **Contents: Read and write** (Metadata read-only is added automatically; leave everything else at No access). **It must be Contents, not Actions:** a token with Actions permission (like the cron-job.org one) fails the "Get the data (private repo)" step with a 403. Save it as the `DATA_REPO_TOKEN` secret above. It expires: renew it before the date. This repo's own workflows only need read access (each workflow sets `contents: read`).
 4. Actions tab → **Daily collect** → **Run workflow** once to start collecting, and **Hourly hunt** → **Run workflow** once to check it works.
 5. **Scheduling is done by cron-job.org, not GitHub** (GitHub's own schedule never fired for either workflow, checked 2026-12-10). The workflows have no `schedule:`, only the **Run workflow** trigger, so nothing runs twice.
    - Token: GitHub → Settings → Developer settings → Fine-grained tokens. Repository access: only `ch-market-data`. Permissions: **Actions: Read and write** (Metadata read-only is added automatically). It expires: renew it before the date and paste the new one into both jobs.
@@ -244,7 +244,7 @@ git clone https://github.com/BrannonNickles/ch-market-data-private.git data   # 
 
 **Add a category:** add a line to `GRAILED_CATEGORIES` in `config.py` with Grailed's category value (e.g. `"outerwear": "category:outerwear"`). To check only a share of its disappearances, add it to `CHECK_SAMPLE_RATE`.
 
-**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average, more than half of tracked listings vanishing at once, a category hitting its page limit, most sold/removed checks failing, checks piling up past the per-run limit, or `listings.csv` passing 40 MB.
+**Discord alerts** go out when a collector crashes, or when a run looks wrong without crashing: zero listings, under half the recent average (of normal runs only: first runs of a category and second runs on the same day are left out, and a second run on the same day isn't compared), more than half of tracked listings vanishing at once, a category hitting its page limit, most sold/removed checks failing, checks piling up past the per-run limit, or `listings.csv` passing 40 MB.
 
 **Busy days:** Grailed's search returns at most 1,000 results per query, and one bulk seller can post close to that in a day. The collector reads newest-first and, when a query runs out, starts a new one for listings posted before the oldest it just got, until it reaches listings we already have. It stops at `MAX_PAGES_PER_CATEGORY` (30 pages = 3,000 listings) per category per run and warns if it gets there.
 

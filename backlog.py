@@ -17,8 +17,8 @@ ONE RUN
    (data/watchlist_matches.csv), so no listing is ever asked about twice.
 5. One short header message (counts and the warning), then one full alert per
    listing in the hourly hunter's format (photo, offers, match note, labels):
-   check authenticity first, then possible deals, then offer targets, each
-   furthest under its price line first. They go to BACKLOG_WEBHOOK_URL (or
+   "meets 30% at asking" first, then check authenticity, possible deals and
+   offer targets, each furthest under its price line first. They go to BACKLOG_WEBHOOK_URL (or
    DEALS_WEBHOOK_URL if that isn't set), paced to stay within Discord's rate
    limits. Listings posted are added to offer_targets_posted.csv, so the daily
    post won't post them again unless the price drops.
@@ -44,7 +44,8 @@ import watchlist
 
 WARNING = "Backlog listings have sat unsold. Check authenticity and condition carefully."
 
-ORDER = [  # (tier, label for the header's counts): the order alerts are posted in
+ORDER = [  # (alert label, label for the header's counts): the order alerts are posted in
+    ("meets", "meet 30% at asking"),
     ("auth", "check authenticity"),
     ("deal", "possible deals"),
     ("offer target", "offer targets"),
@@ -80,12 +81,13 @@ def find_candidates(listings, rows, posted, today):
 
 def ordered(confirmed):
     """
-    Confirmed listings in posting order: check authenticity, then possible deals,
-    then offer targets; within each, furthest under its price line first.
-    Returns [(tier, listing, row, answer)].
+    Confirmed listings in posting order, grouped by the label their alert shows
+    (hunt.alert_tier): meets 30% at asking, check authenticity, possible deals,
+    offer targets; within each, furthest under its price line first.
+    Returns [(label, listing, row, answer)].
     """
     rank = {t: i for i, (t, _) in enumerate(ORDER)}
-    items = [(tier(l, r), l, r, a) for l, r, a in confirmed]
+    items = [(hunt.alert_tier(l, r, ratio_for(l)), l, r, a) for l, r, a in confirmed]
     items.sort(key=lambda x: (rank[x[0]], watchlist.total_price(x[1]) / watchlist.price_line(x[2])))
     return items
 
@@ -144,8 +146,8 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
         ot.write_csv(config.OFFER_TARGETS_POSTED_CSV, ot.POSTED_COLUMNS, posted)
 
     tiers = {}
-    for listing, row, _ in confirmed:
-        tiers[tier(listing, row)] = tiers.get(tier(listing, row), 0) + 1
+    for label, *_ in items:
+        tiers[label] = tiers.get(label, 0) + 1
     summary = {"candidates": len(candidates), "asked_claude": len(cache) - asked_before,
                "confirmed": len(confirmed), "by_tier": tiers, "alerts_sent": len(sent_ok)}
     print(f"backlog: {summary}")

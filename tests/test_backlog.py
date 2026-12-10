@@ -76,18 +76,18 @@ def test_header_then_one_full_alert_each_in_order():
     r = sweats()
     line = watchlist.price_line(r)
     deal_close = row(1, line - 15)                      # just under the price line
-    deal_far = row(4, line - 115)                       # further under: posted first among deals
+    deal_far = row(4, line - 115)                       # asking $373 <= $471 max offer: "meets 30%", posted first
     auth = row(2, config.AUTH_CHECK_RATIO * r["typical"] - 15)
     target = row(3, watchlist.offer_target_line(r, config.OFFER_TARGET_RATIO_HOURLY) - 15)
     _, sent, _ = run(listings_of(deal_close, auth, target, deal_far))
     head, *alerts = sent
     assert "Backlog listings have sat unsold. Check authenticity and condition carefully." in head["content"]
-    assert "1 check authenticity · 2 possible deals · 1 offer targets" in head["content"]
-    assert [a["embeds"][0]["url"].rsplit("/", 1)[1] for a in alerts] == ["2", "4", "1", "3"]
+    assert "1 meet 30% at asking · 1 check authenticity · 1 possible deals · 1 offer targets" in head["content"]
+    assert [a["embeds"][0]["url"].rsplit("/", 1)[1] for a in alerts] == ["4", "2", "1", "3"]
     titles = [a["embeds"][0]["title"] for a in alerts]
-    assert titles[0].startswith("⚠️ ")
-    assert titles[1].startswith("🟢 ") and titles[3].startswith("🎯 ")
-    e = alerts[1]["embeds"][0]
+    assert titles[0].startswith("🟢 Meets 30% at asking") and titles[1].startswith("⚠️ ")
+    assert titles[2].startswith("🟢 Ask") and titles[3].startswith("🎯 ")
+    e = alerts[0]["embeds"][0]
     assert e["image"]["url"].endswith("/4")  # photo
     names = [f["name"] for f in e["fields"]]
     assert {"🔍 Match", "💰 Max offer", "📊 Price", "🏷️ Listing", "💸 Resale"} <= set(names)

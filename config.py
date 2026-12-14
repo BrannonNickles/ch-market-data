@@ -155,6 +155,8 @@ HUNT_STATE_FILE = "state/hunt_state.json"  # kept between runs by GitHub's cache
 # Claude: cheapest model that does the job well (see CLAUDE.md).
 MATCH_MODEL = "claude-haiku-5-5"
 MATCH_CONFIDENCE_KEEP = {"high", "medium"}  # "low" and "none" are dropped
+REDFLAG_MODEL = "claude-haiku-5-5"  # red-flag check on each alert (redflags.py)
+REDFLAG_MAX_PHOTOS = 6  # photos sent per red-flag check (listings often have 10+; the first few show the piece)
 
 # ---------------------------------------------------------------------------
 # Sales tax we pay when we buy: Hillsborough County, FL (6% state + 1.5% county

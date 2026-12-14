@@ -647,3 +647,23 @@ def test_v_neck_is_a_collar_not_neck_logo():
         assert not watchlist.shares_a_word(neck, title)
     assert watchlist.shares_a_word(neck, "Chrome Hearts neck logo tee")  # the real design word still counts
     assert not watchlist.distinctive("v neck")
+
+
+def test_each_alert_gets_the_red_flag_check_before_it_is_sent():
+    hits = [hit(1, "Chrome Hearts Hollywood Trucker Hat", 250)]
+    sent, checked = [], []
+
+    def fake_check(embed, listing, row):
+        checked.append((listing["listing_id"], row["name"]))
+        embed["fields"].insert(1, {"name": "🚩 Red flags (test)", "value": "Risk: **low**", "inline": False})
+        return embed
+    hunt.run(client=FakeGrailed(hits), match_fn=lambda c, r: {"1": match("CH Hollywood Patch Trucker Hat")},
+             send_fn=sent.append, state={"last_run_ts": None, "handled": {}}, today=date(2026, 12, 10),
+             now_ts=1_800_000_000, redflag_fn=fake_check)
+    assert checked == [("1", "CH Hollywood Patch Trucker Hat")]
+    assert sent[0]["fields"][1]["name"] == "🚩 Red flags (test)"
+
+
+def test_no_ai_skips_the_red_flag_check():
+    e = {"title": "t", "fields": []}
+    assert hunt.no_redflags(e, {}, {}) is e and e == {"title": "t", "fields": []}

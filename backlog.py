@@ -4,7 +4,8 @@ hourly hunter started, and are priced in the "Possible deal" or "Offer target"
 range. The hourly hunter only looks at brand-new listings, so these were never
 checked. This posts them once: a short header, then one full alert per listing.
 
-Makes no Grailed requests: it only reads data/listings.csv.
+Finds listings from data/listings.csv; the only Grailed requests are the
+red-flag check's, one per alert sent (redflags.py).
 
 ONE RUN
 1. Usable active listings (known price and US shipping), same as the daily post.
@@ -104,7 +105,8 @@ def alert_for(listing, row, answer, checks=()):
     return ot.full_alert(listing, row, answer, ratio_for(listing), checks=checks)
 
 
-def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, now=None):
+def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, now=None,
+        redflag_fn=None):
     listings = storage.load_listings() if listings is None else listings
     match_fn = match_fn or matcher.match
     send_fn = send_fn or alerts.send_backlog
@@ -132,10 +134,11 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     if items:
         send_fn(header(items))
         # Each alert is checked for a likely duplicate of one alerted in the last 24 hours (any scan).
-        to_send = [(listing["listing_id"], listing, lambda c, l=listing, r=row, a=answer: alert_for(l, r, a, c))
+        to_send = [(listing["listing_id"], listing, row, lambda c, l=listing, r=row, a=answer: alert_for(l, r, a, c))
                    for _, listing, row, answer in items]
         sent_ids = set(ot.send_with_duplicate_check(to_send, send_fn, "backlog",
-                                                    now or datetime.now(timezone.utc), save=save))
+                                                    now or datetime.now(timezone.utc), save=save,
+                                                    redflag_fn=redflag_fn))
         # a failed send isn't recorded, so the daily post can still show it
         sent_ok = [(listing, row) for _, listing, row, _ in items if listing["listing_id"] in sent_ids]
 
@@ -166,7 +169,8 @@ def main(argv=None):
     try:
         run(match_fn=hunt.no_ai_match if args.no_ai else None,
             send_fn=ot.print_message if args.dry_run else None,
-            save=not args.dry_run, save_matches=not args.no_ai)
+            save=not args.dry_run, save_matches=not args.no_ai,
+            redflag_fn=hunt.no_redflags if args.no_ai else None)
     except Exception as e:
         alerts.send_discord(f"Backlog scan failed: {type(e).__name__}: {str(e)[:300]}")
         return 1

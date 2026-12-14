@@ -132,6 +132,24 @@ class GrailedClient:
           ("not_found", None)   Grailed says the listing doesn't exist anymore
           ("failed", "reason")  anything else (blocked, server error...); try again next run
         """
+        result, data = self._get_listing(listing_id)
+        if result != "ok":
+            return result, data
+        return "ok", {k: data.get(k) for k in CHECK_FIELDS}
+
+    def fetch_listing_details(self, listing_id):
+        """
+        What the red-flag check needs from one listing (redflags.py), same answers
+        as fetch_listing. One request. Only public listing details and the seller's
+        public stats: never their name, ID, photo or payment details.
+        """
+        result, data = self._get_listing(listing_id)
+        if result != "ok":
+            return result, data
+        return "ok", listing_details(data)
+
+    def _get_listing(self, listing_id):
+        """GET one listing from Grailed's listing API (always pausing after). Returns (result, full data)."""
         try:
             r = self.session.get(LISTING_URL.format(listing_id=listing_id), timeout=30)
         except requests.RequestException as e:
@@ -148,7 +166,32 @@ class GrailedClient:
             data = r.json()["data"]
         except (ValueError, KeyError):
             return "failed", "unexpected response"
-        return "ok", {k: data.get(k) for k in CHECK_FIELDS}
+        return "ok", data
+
+
+def listing_details(data):
+    """
+    The red-flag check's slice of a listing record (fields seen in Grailed's
+    listing API on 2026-12-14). Seller: public stats only, never name, ID or
+    avatar. Account age is worked out later from `seller_since`.
+    """
+    seller = data.get("seller") or {}
+    score = seller.get("seller_score") or {}
+    return {
+        "description": (data.get("description") or "").strip(),
+        "condition": data.get("condition") or "",
+        "photo_urls": [p["url"] for p in data.get("photos") or [] if p.get("url")],
+        "first_posted": (data.get("true_created_at") or data.get("created_at") or "")[:10],
+        "digitally_authenticated": bool(data.get("was_digitally_authenticated")),
+        "seller_since": (seller.get("created_at") or "")[:10],
+        "seller_sold_count": score.get("sold_count"),
+        "seller_bought_and_sold": seller.get("total_bought_and_sold"),
+        "seller_rating": score.get("rating_average"),
+        "seller_rating_count": score.get("rating_count"),
+        "seller_listings_for_sale": seller.get("listings_for_sale_count"),
+        "seller_trusted": bool(seller.get("is_trusted_seller")),
+        "seller_country": seller.get("country_code") or seller.get("location") or "",
+    }
 
 
 def classify_listing(result, data):

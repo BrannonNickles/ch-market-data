@@ -11,8 +11,9 @@ listing (the hourly hunter's format: photo, offers, match note, labels), for:
      max offer that an offer could work.
 
 It Runs once a day, right after the daily
-collect (see .github/workflows/collect.yml). Makes no Grailed requests: it
-only reads data/listings.csv, which the collect just updated.
+collect (see .github/workflows/collect.yml). Finds listings from
+data/listings.csv, which the collect just updated; the only Grailed requests
+are the red-flag check's, one per alert sent (redflags.py).
 
 ONE RUN
 0. Dropped today: listings with a price drop dated today in
@@ -52,8 +53,10 @@ import config
 import hunt
 import matcher
 import recent_alerts
+import redflags
 import storage
 import watchlist
+from collectors import grailed
 
 MATCH_COLUMNS = ["listing_id", "watchlist_name", "confidence", "reason", "flag", "asked_on", "variant"]
 POSTED_COLUMNS = ["listing_id", "watchlist_name", "total", "first_posted", "last_posted"]
@@ -297,18 +300,32 @@ def target_alert(listing, row, answer, why, checks=()):
                       ["new offer target" if why == "new" else why], checks)
 
 
-def send_with_duplicate_check(items, send_fn, source, now, save=True):
+def default_redflag_fn():
+    """The real red-flag check, with one Grailed client shared by every alert of the run."""
+    client = None
+
+    def check(embed, listing, row):
+        nonlocal client
+        client = client or grailed.GrailedClient()  # made only when there is an alert to check
+        return redflags.add_red_flags(embed, listing, row, client)
+    return check
+
+
+def send_with_duplicate_check(items, send_fn, source, now, save=True, redflag_fn=None):
     """
     Send one alert per item, each checked against every scan's alerts from the
     last 24 hours (recent_alerts.py) and against the ones sent earlier in this
-    run. items: [(listing_id, listing, make_embed)], where make_embed(checks)
-    builds the alert with any extra "Check before offering" lines.
+    run, and each with its red-flag check (redflags.py). items: [(listing_id,
+    listing, row, make_embed)], where make_embed(checks) builds the alert with any
+    extra "Check before offering" lines.
     Returns the IDs that were sent. Used by the daily post and the backlog scan.
     """
+    redflag_fn = redflag_fn or default_redflag_fn()
     recent, new_recent, sent_ids = recent_alerts.load(now), [], []
-    for lid, listing, make_embed in items:
+    for lid, listing, row, make_embed in items:
         dup = recent_alerts.find_duplicate(listing, recent)
         embed = make_embed([recent_alerts.warning(dup, now)] if dup else [])
+        embed = redflag_fn(embed, listing, row)
         if send_fn({"embeds": [embed]}) is not False:
             sent_ids.append(lid)
             e = recent_alerts.entry(listing, source, now)
@@ -352,9 +369,11 @@ def print_message(payload):
 # One run
 # ---------------------------------------------------------------------------
 
-def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, drops=None, now=None):
+def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_matches=True, drops=None, now=None,
+        redflag_fn=None):
     """
-    One daily pass. Returns a summary dict. Pieces can be swapped out in tests.
+    One daily pass. Returns a summary dict. Pieces can be swapped out in tests
+    (redflag_fn: the red-flag check; the real one makes one Grailed request per alert).
     save_matches=False keeps stand-in answers (--no-ai) out of the saved Claude answers.
     drops: {listing_id: price before today's drop}; read from price_changes.csv when None.
     """
@@ -388,8 +407,8 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
 
     # One short header, then one full alert per listing (deal-range drops first),
     # each with a possible-duplicate warning when it looks like a listing alerted in the last 24 hours.
-    to_send = ([(l["listing_id"], l, lambda c, l=l, r=r, a=a: deal_alert(l, r, a, c)) for l, r, a in deal_drops]
-               + [(l["listing_id"], l, lambda c, l=l, r=r, a=a, why=why: target_alert(l, r, a, why, c))
+    to_send = ([(l["listing_id"], l, r, lambda c, l=l, r=r, a=a: deal_alert(l, r, a, c)) for l, r, a in deal_drops]
+               + [(l["listing_id"], l, r, lambda c, l=l, r=r, a=a, why=why: target_alert(l, r, a, why, c))
                   for l, r, a, why in changed])
     to_send = to_send[:config.DAILY_MAX_ALERTS]
     head = header(deal_drops, changed, len(unchanged), len(to_send))
@@ -397,7 +416,7 @@ def run(listings=None, match_fn=None, send_fn=None, today=None, save=True, save_
     if head:
         send_fn(head)
         now = now or datetime.now(timezone.utc)
-        sent_ids = set(send_with_duplicate_check(to_send, send_fn, "daily", now, save=save))
+        sent_ids = set(send_with_duplicate_check(to_send, send_fn, "daily", now, save=save, redflag_fn=redflag_fn))
 
     if save and save_matches:
         write_csv(config.WATCHLIST_MATCHES_CSV, MATCH_COLUMNS, cache)
@@ -419,7 +438,8 @@ def main(argv=None):
     try:
         run(match_fn=hunt.no_ai_match if args.no_ai else None,
             send_fn=print_message if args.dry_run else None,
-            save=not args.dry_run, save_matches=not args.no_ai)
+            save=not args.dry_run, save_matches=not args.no_ai,
+            redflag_fn=hunt.no_redflags if args.no_ai else None)
     except Exception as e:
         # Errors go to the error channel as text only: never listing data.
         alerts.send_discord(f"Daily offer targets failed: {type(e).__name__}: {str(e)[:300]}")

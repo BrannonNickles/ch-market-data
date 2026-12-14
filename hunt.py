@@ -21,7 +21,7 @@ not committed: no hourly commits, no clash with the daily data commit.
 
 Run it yourself:
   python hunt.py --dry-run            print alerts instead of posting, don't save memory
-  python hunt.py --dry-run --no-ai    same, and skip Claude (every candidate counts as a match)
+  python hunt.py --dry-run --no-ai    same, and skip Claude (every candidate counts as a match, no red-flag check)
   python hunt.py --since-minutes 600  look further back than usual
 """
 
@@ -37,6 +37,7 @@ import config
 import matcher
 import offers
 import recent_alerts
+import redflags
 import watchlist
 from collectors import grailed
 
@@ -246,14 +247,16 @@ def build_alert(listing, row, match, ratio=None, listing_extras=(), now=None, ex
 # ---------------------------------------------------------------------------
 
 def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts=None, since_minutes=None,
-        save_recent=True):
+        save_recent=True, redflag_fn=None):
     """
     One hunt. Returns a summary dict (also printed). The pieces can be swapped
-    out in tests: client (Grailed), match_fn (Claude), send_fn (Discord).
+    out in tests: client (Grailed), match_fn (Claude), send_fn (Discord),
+    redflag_fn (the red-flag check, adds its field to an alert).
     """
     client = client or grailed.GrailedClient()
     match_fn = match_fn or matcher.match
     send_fn = send_fn or alerts.send_deal
+    redflag_fn = redflag_fn or (lambda embed, l, r: redflags.add_red_flags(embed, l, r, client))
     state = state if state is not None else load_state()
     today = today or date.today()
     now_ts = now_ts or int(time.time())
@@ -297,6 +300,7 @@ def run(client=None, match_fn=None, send_fn=None, state=None, today=None, now_ts
         if why is None:
             dup = recent_alerts.find_duplicate(listing, recent)
             embed = build_alert(listing, row, m, extra_checks=[recent_alerts.warning(dup, now)] if dup else [])
+            embed = redflag_fn(embed, listing, row)  # one more Grailed request + one Claude call per alert
             if send_fn(embed) is not False:
                 e = recent_alerts.entry(listing, "hourly", now)
                 recent.insert(0, e)
@@ -340,6 +344,11 @@ def drop_reason(listing, row, match):
     return None
 
 
+def no_redflags(embed, listing, row):
+    """Stand-in for the red-flag check (--no-ai): no Grailed request, no Claude call, alert unchanged."""
+    return embed
+
+
 def no_ai_match(candidates, rows):
     """Stand-in for Claude (--no-ai): every candidate counts as its first pre-filter guess."""
     return {
@@ -364,7 +373,8 @@ def main(argv=None):
     try:
         run(match_fn=no_ai_match if args.no_ai else None,
             send_fn=print_alert if args.dry_run else None,
-            state=state, since_minutes=args.since_minutes, save_recent=not args.dry_run)
+            state=state, since_minutes=args.since_minutes, save_recent=not args.dry_run,
+            redflag_fn=no_redflags if args.no_ai else None)
     except Exception as e:
         # Errors go to the error channel as text only: never listing data.
         alerts.send_discord(f"Hourly hunt failed: {type(e).__name__}: {str(e)[:300]}")

@@ -5,8 +5,9 @@ would show. Nothing is posted to Discord and nothing is saved.
   .venv/bin/python scripts/try_redflags.py LISTING_ID "Watchlist name"
   .venv/bin/python scripts/try_redflags.py LISTING_ID "Watchlist name" --no-ai   # only print what Claude would get
 
-Makes one Grailed request. Without --no-ai it also makes one Claude Haiku call
-(about a tenth of a cent) and needs ANTHROPIC_API_KEY set.
+Makes two requests to Grailed's listing API (details, then title and price). Without
+--no-ai it also makes one Claude Haiku call (about $0.002, see the README's
+red-flag entry) and needs ANTHROPIC_API_KEY set.
 """
 
 import sys

@@ -243,3 +243,38 @@ def test_shipping_is_saved_and_updated_but_not_wiped_by_a_lookup_without_it():
     assert listings[("grailed", "1")]["shipping"] == 20.0
     storage.apply_results(listings, "grailed", result(updates={"1": {"last_price": 500.0}}), "2026-12-11")
     assert listings[("grailed", "1")]["shipping"] == 20.0
+
+
+def test_seller_listing_posted_earlier_is_not_a_relist():
+    # Seen live (2026-12-12): a big store's cap sold, and an older cap of theirs with
+    # a similar title, posted weeks before and still up, was called its repost.
+    # Our collector first saw both on the same first run, so "first seen" can't tell them apart.
+    listings = {}
+    storage.apply_results(listings, "grailed", result([
+        make_row(100, title="Chrome Hearts Trucker Cap Leather Patch Hat", listed="2026-11-20"),
+        make_row(200, title="Chrome Hearts Trucker Cap with Leather Patch", listed="2026-11-28"),
+    ]), "2026-12-09")
+    storage.apply_results(listings, "grailed", result(gone=["100"]), "2026-12-12")
+    assert storage.flag_relists(listings, "2026-12-12") == 0
+    assert listings[("grailed", "100")]["status"] == "gone"  # so it still gets its sold/removed check
+    assert listings[("grailed", "200")]["likely_relist_of"] in ("", None)
+
+
+def test_repost_on_the_last_day_seen_is_a_relist():
+    # Deleted and reposted the same day, after that day's collect: still a relist.
+    listings = {}
+    storage.apply_results(listings, "grailed", result([make_row(1, title="Chrome Hearts Cross Ring")]), "2026-12-09")
+    storage.apply_results(listings, "grailed", result([make_row(1, title="Chrome Hearts Cross Ring")]), "2026-12-10")
+    storage.apply_results(listings, "grailed",
+                          result([make_row(2, title="Chrome Hearts Cross Ring", listed="2026-12-10")], gone=["1"]),
+                          "2026-12-11")
+    assert listings[("grailed", "1")]["last_seen"] == "2026-12-10"
+    assert storage.flag_relists(listings, "2026-12-11") == 1
+    assert listings[("grailed", "1")]["status"] == "relisted"
+
+
+def test_repost_without_a_posting_date_is_not_a_relist():
+    listings = {}
+    gone_listing(listings, 1, title="Chrome Hearts Cross Ring")
+    storage.apply_results(listings, "grailed", result([make_row(2, title="Chrome Hearts Cross Ring", listed="")]), "2026-12-10")
+    assert storage.flag_relists(listings, "2026-12-10") == 0

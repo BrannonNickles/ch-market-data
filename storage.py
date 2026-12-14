@@ -323,13 +323,34 @@ def posted_after(new, old):
     return new["listed_at"] >= old["listed_at"]
 
 
+def reposted_after_last_seen(new, old):
+    """
+    Was `new` posted on or after the last day we saw `old` up for sale?
+    A seller can only repost an item after taking the old listing down, so the
+    repost's posting date (Grailed's own date, `listed_at`) can't be earlier
+    than the last day the old listing was still live. Same day counts: the seller
+    may have deleted and reposted after that day's collect.
+
+    Why this matters: our first runs picked up ~15,000 listings that had been up
+    for weeks, all "first seen" the same days. Without this rule, a big store's
+    older listing with a similar title (another trucker cap, or the matching
+    bracelet to a necklace) got called the repost of whatever of theirs sold,
+    and that sale was never checked. A missing date means we can't tell: no relist.
+    """
+    last_live = old.get("last_seen") or old.get("gone_at") or ""
+    posted = new.get("listed_at") or ""
+    return bool(last_live and posted) and posted >= last_live
+
+
 def flag_relists(listings, today):
     """
     A seller who deletes a listing and posts it again isn't making a sale.
     For each listing that went "gone" or "removed" recently (never "sold": a
     confirmed sale stays a sale), look for another listing from
     the same seller, first seen within RELIST_WINDOW_DAYS of it going, with a
-    very similar title. If found: old -> "relisted", new.likely_relist_of = old ID.
+    very similar title, that the seller posted on or after the last day the
+    old one was still up (reposted_after_last_seen). If found:
+    old -> "relisted", new.likely_relist_of = old ID.
     Returns how many were flagged.
     """
     window = timedelta(days=config.RELIST_WINDOW_DAYS)
@@ -354,6 +375,8 @@ def flag_relists(listings, today):
             seen_d = date.fromisoformat(new["first_seen"])
             if not posted_after(new, old):
                 continue  # a repost has to be newer than the listing it replaces
+            if not reposted_after_last_seen(new, old):
+                continue  # it was already up while the old one was still listed, so it can't be its repost
             if abs(seen_d - gone_d) <= window and titles_similar(old["title"], new["title"]):
                 old["status"] = "relisted"
                 new["likely_relist_of"] = old["listing_id"]

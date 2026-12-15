@@ -18,3 +18,6 @@ state/
 # Collected data lives in the private repo ch-market-data-private.
 # For local runs, clone it here: git clone <private repo URL> data
 data/
+
+# Claude Code's local settings for this machine (settings.local.json), never committed
+.claude/

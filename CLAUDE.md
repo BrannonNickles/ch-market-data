@@ -41,4 +41,4 @@ Collect Chrome Hearts listings (active and sold) from resale marketplaces, match
 - **Daily posted records** (`offer_targets_posted.csv`) are kept until the listing sells, is removed or is relisted. Don't prune them on any other rule.
 - **Relists** need the repost's Grailed posting date (`listed_at`) on or after the old listing's `last_seen`. Before 2026-12-14 they didn't, and 629 false relists were repaired.
 - **Still to check:** the first daily collect after the relist repair (2026-12-15) checks the repaired listings: expect a heavier run and more sold. Also Haiku's colour (`variant`) answers and the first real red-flag answers in alerts.
-- **Still to do (Brannon):** send the GitHub Support message to purge the old data history from the public repo; the cousin re-clones this repo (history was rewritten) and gets added to the private repo.
+- **Still to do (Brannon):** the cousin re-clones this repo (history was rewritten) and gets added to the private repo. (Done: GitHub Support purge request sent 2026-12-14.)
